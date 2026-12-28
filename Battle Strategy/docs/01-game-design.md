@@ -1,6 +1,6 @@
 # 1. Game design document (revised)
 
-Status: **proposal, awaiting approval**. Nothing here is implemented.
+> **Partly superseded.** See `00-direction-v2.md`, which wins on any conflict.
 
 ## Concept
 *Medieval Kingdoms: Islamic Conquests* is a realistic 2D side-view strategy game set during the early Islamic conquests. The player is a **fictional** field commander who manages supplies, recruits troops, fights battles and takes or holds fortified cities.

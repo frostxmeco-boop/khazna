@@ -1,6 +1,6 @@
 # 3. Military unit roster (revised)
 
-Status: **proposal, awaiting approval**. Numbers are starting values for balancing, not historical data. Items marked ◇ need checking against a specialist work.
+> **Partly superseded.** See `00-direction-v2.md`, which wins on any conflict.
 
 ## Roles
 Scale 1–10. Food is per turn.

@@ -1,6 +1,6 @@
 # 2. Historical art direction guide
 
-Status: **proposal, awaiting approval**.
+> **Partly superseded.** See `00-direction-v2.md`, which wins on any conflict.
 
 Items marked ◇ come from general knowledge and must be checked against a specialist work before art is final.
 

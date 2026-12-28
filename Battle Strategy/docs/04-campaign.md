@@ -1,6 +1,6 @@
 # 4. Proposed campaign structure
 
-Status: **proposal, awaiting approval**.
+> **Partly superseded.** See `00-direction-v2.md`, which wins on any conflict.
 
 ## About the evidence
 Research so far used web searches and their summaries. I did not have the full text of the scholarly works. The main Arabic narratives were written roughly 150–200 years later, and troop numbers vary enormously, so **the game will not show exact army sizes as fact**. ◇ marks general knowledge not yet checked. Every mission needs a source review before its text is final.

@@ -1,6 +1,6 @@
 # 5. Existing systems that need modification
 
-Status: **needs your answer before any implementation**.
+> **Partly superseded.** See `00-direction-v2.md`, which wins on any conflict.
 
 ## Finding: there is no game code yet
 All branches of `frostxmeco-boop/khazna` were checked. The `Battle Strategy` folder contains only:
