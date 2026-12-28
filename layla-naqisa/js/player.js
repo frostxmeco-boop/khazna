@@ -1,0 +1,129 @@
+// يونس الورّاق: شكله ومشيته وآثار قدميه.
+import * as THREE from 'three';
+import { heightAt, normalAt } from './terrain.js';
+import { colliders, BOUNDS, START } from './world.js';
+
+const WALK = 2.7, RUN = 5.8, RADIUS = 0.4;
+const mat = c => new THREE.MeshLambertMaterial({ color: c, flatShading: true, side: THREE.DoubleSide });
+const ROBE = mat('#e2d3bd'), COAT = mat('#35506b'), SKIN = mat('#a8714e'), HAIR = mat('#241a18'), SASH = mat('#8c3a2e'), LEATHER = mat('#5b3a28'), PAPER = mat('#f1e2be');
+
+function part(parent, geo, m, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
+  const o = new THREE.Mesh(geo, m);
+  o.position.set(x, y, z); o.rotation.set(rx, ry, rz); o.castShadow = true; parent.add(o);
+  return o;
+}
+const cyl = (a, b, h, n = 7) => new THREE.CylinderGeometry(a, b, h, n);
+const joint = (p, x, y, z) => { const g = new THREE.Group(); g.position.set(x, y, z); p.add(g); return g; };
+
+function build() {
+  const root = new THREE.Group(), body = joint(root, 0, 0, 0);
+  const legs = [-1, 1].map(s => {
+    const hip = joint(body, s * 0.11, 0.88, 0); part(hip, cyl(0.095, 0.08, 0.46), ROBE, 0, -0.22, 0);
+    const knee = joint(hip, 0, -0.44, 0); part(knee, cyl(0.075, 0.055, 0.42), ROBE, 0, -0.2, 0);
+    part(knee, new THREE.BoxGeometry(0.11, 0.08, 0.27), LEATHER, 0, -0.41, 0.05);
+    return { hip, knee };
+  });
+  const skirt = part(body, cyl(0.2, 0.33, 0.62, 9), COAT, 0, 0.72, 0);
+  const torso = joint(body, 0, 0.98, 0);
+  part(torso, cyl(0.235, 0.19, 0.5, 8), COAT, 0, 0.26, 0).scale.z = 0.72;
+  part(torso, new THREE.BoxGeometry(0.13, 0.44, 0.05), ROBE, 0, 0.28, 0.16);
+  part(torso, cyl(0.2, 0.21, 0.12, 8), SASH, 0, 0.02, 0).scale.z = 0.85;
+  part(torso, cyl(0.07, 0.08, 0.12, 6), SKIN, 0, 0.55, 0);
+  const head = joint(torso, 0, 0.7, 0.01);
+  part(head, new THREE.IcosahedronGeometry(0.135, 1), SKIN).scale.set(0.9, 1.12, 1);
+  part(head, new THREE.ConeGeometry(0.095, 0.17, 6), HAIR, 0, -0.1, 0.06, Math.PI - 0.25);
+  part(head, new THREE.ConeGeometry(0.025, 0.07, 4), SKIN, 0, 0, 0.145, 0.5);
+  for (const s of [-1, 1]) part(head, new THREE.BoxGeometry(0.045, 0.014, 0.02), HAIR, s * 0.05, 0.045, 0.125);
+  part(head, new THREE.TorusGeometry(0.125, 0.052, 5, 9), ROBE, 0, 0.1, -0.005, Math.PI / 2 - 0.12);
+  part(head, new THREE.SphereGeometry(0.125, 8, 4, 0, 7, 0, 1.6), SASH, 0, 0.11, 0);
+  const tail = joint(head, 0, 0.08, -0.15); part(tail, new THREE.BoxGeometry(0.1, 0.42, 0.02), ROBE, 0, -0.2, 0);
+  const arms = [-1, 1].map(s => {
+    const sh = joint(torso, s * 0.255, 0.45, 0); part(sh, cyl(0.075, 0.07, 0.32), COAT, 0, -0.14, 0);
+    const el = joint(sh, 0, -0.29, 0); part(el, cyl(0.065, 0.085, 0.24), COAT, 0, -0.11, 0);
+    part(el, new THREE.IcosahedronGeometry(0.05, 0), SKIN, 0, -0.27, 0);
+    return { sh, el };
+  });
+  // حقيبة الورّاق ولفائفه
+  part(torso, new THREE.BoxGeometry(0.05, 0.74, 0.02), LEATHER, 0, 0.27, 0.19, 0, 0, 0.72);
+  part(torso, new THREE.BoxGeometry(0.05, 0.74, 0.02), LEATHER, 0, 0.27, -0.18, 0, 0, -0.72);
+  const bag = joint(torso, -0.27, -0.06, -0.05); part(bag, new THREE.BoxGeometry(0.12, 0.26, 0.32), LEATHER);
+  part(bag, cyl(0.03, 0.03, 0.34, 6), PAPER, 0, 0.13, 0.05, 0.25); part(bag, cyl(0.028, 0.028, 0.3, 6), PAPER, 0.02, 0.13, -0.06, -0.2);
+  return { root, body, legs, skirt, torso, head, tail, arms, bag };
+}
+
+export function makePlayer(scene) {
+  const m = build(); scene.add(m.root);
+  const pos = new THREE.Vector3(START.x, heightAt(START.x, START.z), START.z);
+  const vel = new THREE.Vector3(), want = new THREE.Vector3(), n = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), q = new THREE.Quaternion(), q2 = new THREE.Quaternion();
+  const state = { pos, vel, facing: Math.PI, speed: 0, edge: false, place };
+  let phase = 0, foot = 0, idle = 0;
+
+  const MAX = 160, prints = new THREE.InstancedMesh(new THREE.CircleGeometry(0.13, 7).rotateX(-Math.PI / 2).scale(0.62, 1, 1.25),
+    new THREE.MeshBasicMaterial({ color: '#3d2028', transparent: true, opacity: 0.34, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }), MAX);
+  prints.count = 0; prints.frustumCulled = false; scene.add(prints);
+  let made = 0; const o = new THREE.Object3D();
+  function print(side) {
+    const c = Math.cos(state.facing), s = Math.sin(state.facing), x = pos.x + c * side * 0.12, z = pos.z - s * side * 0.12;
+    o.position.set(x, heightAt(x, z) + 0.025, z);
+    o.quaternion.setFromUnitVectors(up, normalAt(x, z, n)).multiply(q2.setFromAxisAngle(up, state.facing));
+    o.updateMatrix(); prints.setMatrixAt(made++ % MAX, o.matrix);
+    prints.count = Math.min(made, MAX); prints.instanceMatrix.needsUpdate = true;
+  }
+
+  function place(x, z, facing) { pos.set(x, heightAt(x, z), z); state.facing = facing; vel.set(0, 0, 0); }
+
+  // dir: اتجاه أفقي طوله من 0 إلى 1، run: ركض
+  state.update = (dt, dir, run) => {
+    normalAt(pos.x, pos.z, n);
+    const amount = Math.min(1, dir.length());
+    let target = amount * (run ? RUN : WALK);
+    if (amount > 0) target *= 1 + 0.75 * Math.max(-0.75, Math.min(0.12, (n.x * dir.x + n.z * dir.z) / amount)); // الصعود أبطأ
+    want.copy(dir).setLength(amount > 0 ? target : 0);
+    vel.lerp(want, 1 - Math.exp(-dt * (amount > 0 ? 7 : 11)));
+    const x0 = pos.x, z0 = pos.z;
+    pos.x += vel.x * dt; pos.z += vel.z * dt;
+    for (let k = 0; k < 2; k++) for (const c of colliders) {
+      const dx = pos.x - c.x, dz = pos.z - c.z, d = Math.hypot(dx, dz), r = c.r + RADIUS;
+      if (d < r && d > 1e-5) { pos.x = c.x + dx / d * r; pos.z = c.z + dz / d * r; }
+    }
+    const bx = Math.max(-BOUNDS.x, Math.min(BOUNDS.x, pos.x)), bz = Math.min(BOUNDS.near, pos.z);
+    state.edge = bx !== pos.x || bz !== pos.z;
+    pos.x = bx; pos.z = Math.max(BOUNDS.far, bz);
+    const ground = heightAt(pos.x, pos.z);
+    pos.y += (ground - pos.y) * (1 - Math.exp(-dt * 22));
+
+    state.speed = dt > 0 ? Math.min(RUN * 1.2, Math.hypot(pos.x - x0, pos.z - z0) / dt) : 0; // السرعة الفعلية، فلا يمشي في مكانه أمام السور
+    if (amount > 0.05) {
+      let d = Math.atan2(dir.x, dir.z) - state.facing;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      state.facing += d * (1 - Math.exp(-dt * 10));
+    }
+    animate(dt);
+  };
+
+  function animate(dt) {
+    const v = state.speed, w = Math.min(1, v / 1.6), r = Math.max(0, Math.min(1, (v - WALK) / (RUN - WALK)));
+    phase += dt * v * (2.35 - r * 0.72); idle += dt;
+    const f = Math.floor(phase / Math.PI);
+    if (f !== foot) { foot = f; if (v > 0.4) print(f & 1 ? 1 : -1); }
+    const s = Math.sin(phase), c = Math.cos(phase), swing = w * (0.48 + r * 0.42);
+    m.legs.forEach((l, i) => {
+      const a = i ? s : -s, lift = i ? c : -c;
+      l.hip.rotation.x = -a * swing - r * 0.12;
+      l.knee.rotation.x = w * (0.12 + Math.max(0, lift) * (0.75 + r * 0.75));
+    });
+    m.arms.forEach((a, i) => {
+      a.sh.rotation.x = (i ? s : -s) * swing * 0.8; a.sh.rotation.z = (i ? 1 : -1) * (0.1 + 0.02 * Math.sin(idle * 1.6));
+      a.el.rotation.x = -0.18 - r * 1.05 - w * 0.12;
+    });
+    m.body.position.y = -w * (0.025 + r * 0.03) + Math.abs(c) * w * (0.035 + r * 0.045);
+    m.body.rotation.x = w * 0.04 + r * 0.17; m.torso.rotation.y = s * swing * 0.18; m.head.rotation.y = -m.torso.rotation.y;
+    m.torso.scale.y = 1 + 0.012 * Math.sin(idle * 1.8);
+    m.skirt.scale.z = 1 + w * (0.14 + r * 0.22) * Math.abs(s); m.skirt.rotation.x = r * 0.12;
+    m.tail.rotation.x = 0.12 + w * 0.25 + r * 0.65 + 0.09 * Math.sin(idle * (2.5 + r * 7));
+    m.bag.rotation.x = s * w * 0.12;
+    m.root.position.copy(pos); m.root.quaternion.copy(q.setFromAxisAngle(up, state.facing));
+  }
+  state.update(0.001, want.set(0, 0, 0), false);
+  return state;
+}
