@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>الليلة الناقصة</title>
+<meta name="claude:search" content="لعبة استكشاف ثلاثية الأبعاد في المتصفح مستوحاة من ألف ليلة وليلة. يمشي اللاعب ويركض بشخصية يونس الورّاق في صحراء عند أطراف مدينة النحاس وقت الغسق، بلوحة المفاتيح أو باللمس. A low-poly third-person 3D desert exploration game, Arabian Nights, City of Brass.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Aref+Ruqaa:wght@700&display=swap">
+</head>
+<body>
+<canvas id="view" aria-label="مشهد اللعبة"></canvas>
+
+<p id="caption" role="status"></p>
+<button id="help" type="button" hidden>التحكم</button>
+<div id="stick" hidden><i></i></div>
+<div id="pad" hidden>
+  <button type="button" data-act="crouch">انحناء</button>
+  <button type="button" data-act="dodge">تفادٍ</button>
+  <button type="button" data-act="jump">قفز</button>
+</div>
+
+<aside id="dev" aria-label="لوحة المطور" hidden></aside>
+
+<main id="menu">
+  <div>
+    <h1>الليلة الناقصة</h1>
+    <p id="intro">في المخطوطة ليلة ممزقة. ضاعت معها قرى وقوافل، وضاعت سلمى، ونسيها الناس جميعاً إلا أخاها يونس. والأثر الوحيد يقود إلى مدينة النحاس.</p>
+    <button id="start" type="button" disabled>لحظة…</button>
+    <dl class="keys">
+      <dt>المشي</dt><dd>الأسهم أو W A S D</dd>
+      <dt>الركض</dt><dd>Shift مع المشي</dd>
+      <dt>القفز والتسلق</dt><dd>المسافة</dd>
+      <dt>الانحناء</dt><dd>C</dd>
+      <dt>التفادي</dt><dd>F</dd>
+      <dt>النظر</dt><dd>اسحب بالفأرة، أو Q و E</dd>
+      <dt>القرب والبعد</dt><dd>عجلة الفأرة</dd>
+    </dl>
+    <dl class="touch">
+      <dt>المشي</dt><dd>المس يسار الشاشة واسحب</dd>
+      <dt>الركض</dt><dd>اسحب إلى آخر الدائرة</dd>
+      <dt>القفز والتسلق</dt><dd>زر «قفز»، والتسلق أمام الحافة</dd>
+      <dt>الانحناء والتفادي</dt><dd>الزران بجانبه</dd>
+      <dt>النظر</dt><dd>اسحب يمين الشاشة</dd>
+      <dt>القرب والبعد</dt><dd>إصبعان على يمين الشاشة</dd>
+    </dl>
+  </div>
+</main>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
