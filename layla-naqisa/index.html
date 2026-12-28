@@ -6,8 +6,6 @@
 <meta name="claude:search" content="لعبة استكشاف ثلاثية الأبعاد في المتصفح مستوحاة من ألف ليلة وليلة. يمشي اللاعب ويركض بشخصية يونس الورّاق في صحراء عند أطراف مدينة النحاس وقت الغسق، بلوحة المفاتيح أو باللمس. A low-poly third-person 3D desert exploration game, Arabian Nights, City of Brass.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Aref+Ruqaa:wght@700&display=swap">
-<link rel="stylesheet" href="style.css">
-<script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
 </head>
 <body>
 <canvas id="view" aria-label="مشهد اللعبة"></canvas>
@@ -15,6 +13,8 @@
 <p id="caption" role="status"></p>
 <button id="help" type="button" hidden>التحكم</button>
 <div id="stick" hidden><i></i></div>
+
+<aside id="dev" aria-label="لوحة المطور" hidden></aside>
 
 <main id="menu">
   <div>
@@ -35,6 +35,6 @@
     </dl>
   </div>
 </main>
-<script type="module" src="js/main.js"></script>
+<script type="module" src="/src/main.ts"></script>
 </body>
 </html>

@@ -1,18 +1,21 @@
 // أطراف مدينة النحاس، كما وصفتها الحكاية: سور من حجر أسود لا يظهر له باب،
 // وبرجان من نحاس كأنهما ناران، والفارس النحاسي، والجني الغائص في عمود الحجر.
 import * as THREE from 'three';
-import { heightAt, makeTerrain } from './terrain.js';
-import { makeClouds } from './clouds.js';
-import { makeParticles } from './particles.js';
+import { heightAt, makeTerrain } from './terrain';
+import { makeClouds } from './clouds';
+import { makeParticles } from './particles';
+import { makeLab } from './lab';
+import { makeNight, type Blend } from './night';
+import { LAB, START, WALL_Z, WORLD } from '../../config/world';
 
-export const WALL_Z = -140;
-export const BOUNDS = { x: 128, near: 178, far: WALL_Z + 5.5 };
-export const START = { x: 16, z: 142 };
-export const colliders = [];   // { x, z, r, top }
+export interface Collider { x: number; z: number; r: number; top: number }
+export const colliders: Collider[] = [];
+interface Spot { x: number; y: number; z: number; rx?: number; ry?: number; rz?: number; sx?: number; sy?: number; sz?: number }
+const inLab = (p: { x: number; z: number }) => Math.hypot(p.x - LAB.x, p.z - LAB.z) < LAB.radius + 2;
 
-const mat = (color, extra) => new THREE.MeshLambertMaterial({ color, flatShading: true, ...extra });
+const mat = (color: string, extra: THREE.MeshLambertMaterialParameters = {}) => new THREE.MeshLambertMaterial({ color, flatShading: true, ...extra });
 // مواد واقعية (PBR): الحجر الأسود مصقول قليلاً، والنحاس يعكس السماء وعليه صدأ أخضر
-const pbr = (color, roughness, metalness = 0, extra) => new THREE.MeshStandardMaterial({ color, roughness, metalness, flatShading: true, ...extra });
+const pbr = (color: string, roughness: number, metalness = 0, extra: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ color, roughness, metalness, flatShading: true, ...extra });
 const STONE = pbr('#3d3849', 0.5), STONE2 = pbr('#4c4555', 0.62), ROCK = pbr('#8a6458', 0.9), SLAB = pbr('#947a6d', 0.85);
 const BRASS = pbr('#d8924a', 0.34, 0.92, { emissive: '#2a0f04' }), FIRE = pbr('#f0a050', 0.25, 0.9, { emissive: '#a8430f' });
 BRASS.onBeforeCompile = s => {
@@ -27,20 +30,21 @@ BRASS.onBeforeCompile = s => {
 };
 const JINN = mat('#25222d');
 
-function add(parent, geo, material, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
+function add(parent: THREE.Object3D, geo: THREE.BufferGeometry, material: THREE.Material, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
   const m = new THREE.Mesh(geo, material);
   m.position.set(x, y, z); m.rotation.set(rx, ry, rz);
   m.castShadow = m.receiveShadow = true;
   parent.add(m);
   return m;
 }
-const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
-const cyl = (a, b, h, n = 7) => new THREE.CylinderGeometry(a, b, h, n);
+const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
+const cyl = (a: number, b: number, h: number, n = 7) => new THREE.CylinderGeometry(a, b, h, n);
 
 let seed = 1001;               // ثابت: العالم نفسه في كل مرة
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 
-function instances(scene, geo, material, list) {
+function instances(scene: THREE.Scene, geo: THREE.BufferGeometry, material: THREE.Material, all: Spot[]) {
+  const list = all.filter(p => !inLab(p));
   const im = new THREE.InstancedMesh(geo, material, list.length), o = new THREE.Object3D();
   list.forEach((t, i) => {
     o.position.set(t.x, t.y, t.z); o.rotation.set(t.rx || 0, t.ry || 0, t.rz || 0); o.scale.set(t.sx ?? 1, t.sy ?? 1, t.sz ?? 1);
@@ -51,11 +55,11 @@ function instances(scene, geo, material, list) {
   scene.add(im);
 }
 
-function city(scene) {
+function city(scene: THREE.Scene) {
   const g = new THREE.Group(); g.position.z = WALL_Z; scene.add(g);
   add(g, box(380, 24, 8), STONE, 0, 10, 0);
   add(g, box(380, 1.4, 9), STONE2, 0, 17, 0);
-  const merlons = [], bastions = [];
+  const merlons: Spot[] = [], bastions: Spot[] = [];
   for (let x = -186; x <= 186; x += 4) merlons.push({ x, y: 23.2, z: WALL_Z + 3 });
   for (let x = -180; x <= 180; x += 36) {
     bastions.push({ x, y: 12, z: WALL_Z + 2 });
@@ -65,7 +69,7 @@ function city(scene) {
   instances(scene, cyl(6, 7.6, 30, 8), STONE2, bastions);
 
   // حجارة بارزة وأحزمة، ليُقرأ حجم السور عن قرب
-  const blocks = [], bands = [];
+  const blocks: Spot[] = [], bands: Spot[] = [];
   for (let i = 0; i < 420; i++) blocks.push({ x: -150 + rnd() * 300, y: 0.6 + ((rnd() * 13) | 0) * 1.25, z: WALL_Z + 4, sx: 1.4 + rnd() * 2.2, sy: 1.1, sz: 0.16 + rnd() * 0.3 });
   for (const b of bastions) for (const y of [2.4, 7.4, 12.4, 17.4, 25.6]) bands.push({ x: b.x, y, z: b.z, sx: 7.75 - (y + 3) * 0.0533, sz: 7.75 - (y + 3) * 0.0533 });
   instances(scene, box(1, 1, 1), STONE2, blocks);
@@ -79,7 +83,7 @@ function city(scene) {
     add(g, new THREE.ConeGeometry(5.6, 13, 8), BRASS, x, 74, -34);
   }
   // قباب وقصور صامتة خلف السور
-  const roofs = [], domes = [];
+  const roofs: Spot[] = [], domes: Spot[] = [];
   for (let i = 0; i < 34; i++) {
     const x = -165 + i * 10 + rnd() * 6, z = WALL_Z - 28 - rnd() * 60, h = 27 + rnd() * 15, w = 9 + rnd() * 9;
     if (Math.abs(Math.abs(x) - 46) < 12) continue;
@@ -90,7 +94,7 @@ function city(scene) {
   instances(scene, new THREE.SphereGeometry(1, 9, 5, 0, 7, 0, Math.PI / 2), STONE, domes);
 }
 
-function horseman(scene, x, z) {
+function horseman(scene: THREE.Scene, x: number, z: number) {
   const g = new THREE.Group(), y = heightAt(x, z);
   g.position.set(x, y, z); g.rotation.y = Math.atan2(0 - x, WALL_Z - z); scene.add(g);  // رمحه يشير إلى المدينة
   add(g, box(3.4, 3, 5), SLAB, 0, 0.8, 0); add(g, box(2.6, 1, 4.2), SLAB, 0, 2.7, 0);
@@ -113,7 +117,7 @@ function horseman(scene, x, z) {
   colliders.push({ x, z, r: 2.9, top: y + 8 });
 }
 
-function pillar(scene, x, z) {
+function pillar(scene: THREE.Scene, x: number, z: number) {
   const g = new THREE.Group(), y = heightAt(x, z);
   g.position.set(x, y, z); g.rotation.y = Math.atan2(START.x - x, 60 - z); scene.add(g);
   add(g, cyl(1.9, 2.6, 9, 7), STONE, 0, 3.5, 0);
@@ -140,16 +144,16 @@ function pillar(scene, x, z) {
   colliders.push({ x, z, r: 2.9, top: y + 9 });
   // رأسه وحده يتحرك: يلتفت ببطء إلى يونس إن اقترب
   head.rotation.order = 'YXZ';
-  return (p, dt) => {
+  return (p: THREE.Vector3, dt: number) => {
     let a = Math.atan2(p.x - x, p.z - z) - g.rotation.y; a = Math.atan2(Math.sin(a), Math.cos(a));
     const near = Math.hypot(p.x - x, p.z - z) < 45, t = near ? Math.max(-1.35, Math.min(1.35, a)) : 0;
     head.rotation.y += (t - head.rotation.y) * (1 - Math.exp(-dt * 1.3));
   };
 }
 
-function scatter(scene) {
-  const rocks = [], slabs = [];
-  for (let n = 0; rocks.length < 95 && n < 900; n++) {
+function scatter(scene: THREE.Scene) {
+  const rocks: Spot[] = [], slabs: Spot[] = [];
+  for (let n = 0; rocks.length < WORLD.rocks && n < 900; n++) {
     const x = -140 + rnd() * 280, z = -118 + rnd() * 300, s = rnd() < 0.18 ? 1.6 + rnd() * 1.9 : 0.25 + rnd() * 0.7;
     if (Math.hypot(x - START.x, z - START.z) < 12 || colliders.some(c => Math.hypot(x - c.x, z - c.z) < c.r + s + 3)) continue;
     const y = heightAt(x, z);
@@ -157,6 +161,7 @@ function scatter(scene) {
     if (s > 0.55) colliders.push({ x, z, r: s * 0.95, top: y + s });
   }
   instances(scene, new THREE.IcosahedronGeometry(1, 0), ROCK, rocks);
+  for (let i = colliders.length; i--;) if (inLab(colliders[i])) colliders.splice(i, 1);
   // شواهد قبور الملوك على الدرب
   for (let i = 0; i < 9; i++) {
     const x = 30 + (i % 3) * 5 + rnd() * 2, z = -34 + ((i / 3) | 0) * 6 + rnd() * 2, y = heightAt(x, z), h = 1.7 + rnd() * 1.1;
@@ -167,9 +172,9 @@ function scatter(scene) {
 }
 
 // شجيرات يابسة وحصى: مئات النسخ برسمة واحدة، والريح تهزّها في كرت الشاشة
-function plants(scene) {
-  const pts = [], a = new THREE.Vector3(), b = new THREE.Vector3(), s = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-  const twig = (from, to, w) => {
+function plants(scene: THREE.Scene) {
+  const pts: number[] = [], a = new THREE.Vector3(), b = new THREE.Vector3(), s = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  const twig = (from: THREE.Vector3, to: THREE.Vector3, w: number) => {
     s.subVectors(to, from).cross(up).normalize().multiplyScalar(w); const t = new THREE.Vector3().subVectors(to, from).cross(s).normalize().multiplyScalar(w);
     const c = [s, t.clone().addScaledVector(s, -0.5), t.clone().negate().addScaledVector(s, -0.5)].map(o => o.clone().add(from));
     for (let i = 0; i < 3; i++) pts.push(...c[i].toArray(), ...c[(i + 1) % 3].toArray(), ...to.toArray());
@@ -187,8 +192,8 @@ function plants(scene) {
       .replace('#include <begin_vertex>', `#include <begin_vertex>
       { vec2 o=instanceMatrix[3].xz; transformed.xz+=position.y*position.y*(.07+.09*sin(time*2.3+o.x*.4+o.y*.3)+.03*sin(time*7.+o.x)); }`);
   };
-  const bushes = [], pebbles = [];
-  for (let n = 0; bushes.length < 170 && n < 2000; n++) {
+  const bushes: Spot[] = [], pebbles: Spot[] = [];
+  for (let n = 0; bushes.length < WORLD.bushes && n < 2000; n++) {
     const cx = -135 + rnd() * 270, cz = -120 + rnd() * 290;
     for (let i = 0; i < 1 + rnd() * 4; i++) {               // في جماعات صغيرة
       const x = cx + (rnd() - 0.5) * 9, z = cz + (rnd() - 0.5) * 9, k = 0.6 + rnd() * 0.9;
@@ -196,27 +201,27 @@ function plants(scene) {
       bushes.push({ x, y: heightAt(x, z), z, sx: k, sy: k, sz: k, ry: rnd() * 6 });
     }
   }
-  for (let i = 0; i < 900; i++) { const x = -135 + rnd() * 270, z = -130 + rnd() * 300, k = 0.03 + rnd() ** 3 * 0.16; pebbles.push({ x, y: heightAt(x, z) + k * 0.2, z, sx: k * 1.3, sy: k * 0.7, sz: k, ry: rnd() * 6 }); }
+  for (let i = 0; i < WORLD.pebbles; i++) { const x = -135 + rnd() * 270, z = -130 + rnd() * 300, k = 0.03 + rnd() ** 3 * 0.16; pebbles.push({ x, y: heightAt(x, z) + k * 0.2, z, sx: k * 1.3, sy: k * 0.7, sz: k, ry: rnd() * 6 }); }
   instances(scene, g, m, bushes);
   instances(scene, new THREE.IcosahedronGeometry(1, 0), ROCK, pebbles);
 }
 const windTime = { value: 0 }, SUN = new THREE.Vector3(-0.42, 0.03, -0.9).normalize();
 
-function sky(scene, renderer) {
+function sky(scene: THREE.Scene, renderer: THREE.WebGLRenderer, now: Blend) {
   const dome = new THREE.Mesh(new THREE.SphereGeometry(600, 24, 16), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { top: { value: new THREE.Color('#1d2036') }, mid: { value: new THREE.Color('#6b4a62') }, low: { value: new THREE.Color('#c9826a') }, sun: { value: new THREE.Color('#ffb36b') } },
+    uniforms: { top: { value: now.top }, mid: { value: now.mid }, low: { value: now.low }, sun: { value: now.glow }, under: { value: now.ground } },
     vertexShader: 'varying vec3 d;void main(){d=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-    fragmentShader: `uniform vec3 top,mid,low,sun;varying vec3 d;void main(){vec3 n=normalize(d);float h=max(n.y,0.);
-      vec3 c=mix(low,mid,smoothstep(.0,.26,h));c=mix(c,top,smoothstep(.16,.7,h));c=mix(c,vec3(.17,.07,.045),smoothstep(-.01,-.14,n.y));
+    fragmentShader: `uniform vec3 top,mid,low,sun,under;varying vec3 d;void main(){vec3 n=normalize(d);float h=max(n.y,0.);
+      vec3 c=mix(low,mid,smoothstep(.0,.26,h));c=mix(c,top,smoothstep(.16,.7,h));c=mix(c,under,smoothstep(-.01,-.14,n.y));
       float a=max(dot(n,normalize(vec3(-.42,.03,-.9))),0.);c=mix(c,sun,pow(a,7.)*.75*(1.-smoothstep(.0,.42,h)));
       gl_FragColor=vec4(c,1.);
       #include <colorspace_fragment>
     }` }));
   dome.renderOrder = -3; dome.frustumCulled = false;
   const gen = new THREE.PMREMGenerator(renderer), only = new THREE.Scene(); only.add(dome);
-  scene.environment = gen.fromScene(only, 0, 0.1, 1000).texture; scene.environmentIntensity = 0.75; gen.dispose();   // ما ينعكس على النحاس
-  const pts = [];
+  scene.environment = gen.fromScene(only, 0, 0.1, 1000).texture; gen.dispose();   // ما ينعكس على النحاس
+  const pts: number[] = [];
   for (let i = 0; i < 420; i++) {
     const a = rnd() * 6.283, y = 0.28 + rnd() * 0.72, r = Math.sqrt(1 - y * y);
     pts.push(Math.cos(a) * r * 560, y * 560, Math.sin(a) * r * 560);
@@ -225,38 +230,40 @@ function sky(scene, renderer) {
   const stars = new THREE.Points(sg, new THREE.PointsMaterial({ color: '#f3e3d6', size: 1.7, sizeAttenuation: false, fog: false, transparent: true, opacity: 0.75, depthWrite: false }));
   stars.renderOrder = -2; dome.add(stars);
   scene.add(dome);
-  return { dome, drift: makeClouds(renderer, dome, SUN) };
+  return { dome, stars, drift: makeClouds(renderer, dome, SUN, now) };
 }
 
-export function makeWorld(scene, renderer) {
-  scene.fog = new THREE.Fog('#b0716a', 60, 390);
+export function makeWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
+  const night = makeNight(), now = night.now;
+  const fog = scene.fog = new THREE.Fog('#b0716a', 60, 390);
   scene.add(makeTerrain());
+  const lab = makeLab(scene);
   city(scene);
   horseman(scene, -14, 62);
   const watch = pillar(scene, -52, -8);
   scatter(scene);
   plants(scene);
-  const { dome, drift } = sky(scene, renderer), particles = makeParticles(scene, renderer);
+  const { dome, stars, drift } = sky(scene, renderer, now), particles = makeParticles(scene, renderer, now.dust);
 
-  scene.add(new THREE.HemisphereLight('#a99ac4', '#a8694f', 1.9));
-  const sun = new THREE.DirectionalLight('#ffb27a', 2.6), dir = new THREE.Vector3(-0.62, 0.42, -0.66);
+  const fill = new THREE.HemisphereLight(); scene.add(fill);
+  const sun = new THREE.DirectionalLight(), dir = new THREE.Vector3(-0.62, 0.42, -0.66);
   sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 1, far: 190 });
   sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.06;
   scene.add(sun, sun.target);
 
-  function update(time, dt, p, camera) {
+  function setTime(t: number) {
+    night.set(t);
+    fog.color.copy(now.fog); stars.material.opacity = now.stars; stars.visible = now.stars > 0.01;
+    fill.color.copy(now.skyFill); fill.groundColor.copy(now.groundFill); fill.intensity = now.fill;
+    sun.color.copy(now.sun); sun.intensity = now.sunPower; scene.environmentIntensity = now.reflect;
+  }
+  setTime(0);
+  function update(time: number, dt: number, p: THREE.Vector3, camera: THREE.PerspectiveCamera) {
     windTime.value = time;
     watch(p, dt); drift(time); particles.update(time, p, camera);
     dome.position.copy(camera.position);
     sun.target.position.copy(p); sun.position.copy(p).addScaledVector(dir, 90);
   }
-  return { update, step: particles.step };
+  return { update, setTime, lab, step: particles.step };
 }
-
-export const PLACES = [
-  { x: -14, z: 62, r: 13, text: 'فارس من نحاس، يمدّ رمحه إلى جهة واحدة لا يحيد عنها.' },
-  { x: 35, z: -28, r: 11, text: 'شواهد ملوك. محت الريح أسماءهم.' },
-  { x: -52, z: -8, r: 17, text: 'جنّي غائص في عمود الحجر إلى إبطيه. عيناه تتبعان يونس.' },
-  { x: 0, z: WALL_Z, r: 16, wall: true, text: 'سور من حجر أسود. لا باب يظهر، ولا صوت من ورائه.' },
-];

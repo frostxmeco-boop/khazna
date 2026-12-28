@@ -1,14 +1,16 @@
 // لوحة المفاتيح والفأرة واللمس. المفاتيح تُقرأ بموضعها (code) فتعمل واللوحة عربية.
-export function makeInput(canvas, stick) {
-  const keys = new Set(), knob = stick.firstElementChild, R = 60;
-  const input = { x: 0, y: 0, run: false, lookX: 0, lookY: 0, zoom: 0, active: false };
-  let move = null; const looks = new Map();
+import { CAMERA } from '../../config/camera';
+
+export function makeInput(canvas: HTMLCanvasElement, stick: HTMLElement) {
+  const keys = new Set<string>(), knob = stick.firstElementChild as HTMLElement, R = 60;
+  const input = { x: 0, y: 0, run: false, lookX: 0, lookY: 0, zoom: 0, active: false, reset, poll };
+  let move: { id: number; x0: number; y0: number; x: number; y: number; run: boolean } | null = null; const looks = new Map<number, { x: number; y: number }>();
   const USED = /^(Key[WASDQE]|Arrow\w+|Shift\w+)$/;
 
   addEventListener('keydown', e => { if (input.active && USED.test(e.code) && !e.ctrlKey && !e.metaKey) { keys.add(e.code); e.preventDefault(); } });
   addEventListener('keyup', e => keys.delete(e.code));
-  input.reset = () => { keys.clear(); looks.clear(); move = null; stick.hidden = true; canvas.style.cursor = 'grab'; };
-  addEventListener('blur', input.reset);
+  function reset() { keys.clear(); looks.clear(); move = null; stick.hidden = true; canvas.style.cursor = 'grab'; }
+  addEventListener('blur', reset);
   canvas.addEventListener('contextmenu', e => e.preventDefault());
   canvas.addEventListener('wheel', e => { e.preventDefault(); if (input.active) input.zoom += Math.sign(e.deltaY) * 0.09; }, { passive: false });
 
@@ -16,7 +18,7 @@ export function makeInput(canvas, stick) {
     if (!input.active) return;
     canvas.setPointerCapture(e.pointerId);
     if (e.pointerType === 'touch' && !move && e.clientX < innerWidth * 0.45) {
-      move = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: 0, y: 0 };
+      move = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: 0, y: 0, run: false };
       stick.style.left = e.clientX + 'px'; stick.style.top = e.clientY + 'px'; knob.style.transform = ''; stick.classList.remove('run'); stick.hidden = false;
     } else { looks.set(e.pointerId, { x: e.clientX, y: e.clientY }); canvas.style.cursor = 'grabbing'; }
   });
@@ -34,24 +36,25 @@ export function makeInput(canvas, stick) {
       const before = span(); p.x = e.clientX; p.y = e.clientY;
       input.zoom -= (span() - before) * 0.005;
     } else {
-      const k = e.pointerType === 'touch' ? 0.0068 : 0.0048;
+      const k = e.pointerType === 'touch' ? CAMERA.touch : CAMERA.mouse;
       input.lookX += (e.clientX - p.x) * k; input.lookY += (e.clientY - p.y) * k; p.x = e.clientX; p.y = e.clientY;
     }
   });
-  const end = e => {
+  const end = (e: PointerEvent) => {
     if (move?.id === e.pointerId) { move = null; stick.hidden = true; }
     looks.delete(e.pointerId); if (!looks.size) canvas.style.cursor = 'grab';
   };
   canvas.addEventListener('pointerup', end); canvas.addEventListener('pointercancel', end);
 
-  input.poll = dt => {
-    const on = (...c) => c.some(k => keys.has(k)) ? 1 : 0;
+  function poll(dt: number) {
+    const on = (...c: string[]) => c.some(k => keys.has(k)) ? 1 : 0;
     let x = on('KeyD', 'ArrowRight') - on('KeyA', 'ArrowLeft'), y = on('KeyW', 'ArrowUp') - on('KeyS', 'ArrowDown');
     const d = Math.hypot(x, y); if (d > 1) { x /= d; y /= d; }
     input.run = !!on('ShiftLeft', 'ShiftRight');
     if (move) { const m = Math.hypot(move.x, move.y); if (m > 0.14) { x = move.x; y = -move.y; input.run = move.run; } }
     input.x = x; input.y = y;
-    input.lookX += (on('KeyE') - on('KeyQ')) * dt * 2.1;
-  };
+    input.lookX += (on('KeyE') - on('KeyQ')) * dt * CAMERA.keys;
+  }
   return input;
 }
+export type Input = ReturnType<typeof makeInput>;

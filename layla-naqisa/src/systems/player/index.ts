@@ -1,21 +1,22 @@
 // يونس الورّاق: شكله ومشيته وآثار قدميه.
 import * as THREE from 'three';
-import { heightAt, normalAt } from './terrain.js';
-import { makeCloth } from './cloth.js';
-import { colliders, BOUNDS, START } from './world.js';
+import { PLAYER } from '../../config/player';
+import { BOUNDS, START } from '../../config/world';
+import { colliders } from '../world';
+import { heightAt, normalAt } from '../world/terrain';
+import { makeCloth } from './cloth';
 
-const WALK = 2.7, RUN = 5.8, RADIUS = 0.4;
-const mat = c => new THREE.MeshLambertMaterial({ color: c, flatShading: true, side: THREE.DoubleSide });
+const mat = (c: string) => new THREE.MeshLambertMaterial({ color: c, flatShading: true, side: THREE.DoubleSide });
 const ROBE = mat('#e2d3bd'), COAT = mat('#35506b'), SKIN = mat('#a8714e'), HAIR = mat('#241a18'), SASH = mat('#8c3a2e'), LEATHER = mat('#5b3a28'), PAPER = mat('#f1e2be'), CLOAK = mat('#a8793f');
 const THIGH = 0.44, SHIN = 0.41, SOLE = 0.045, HIP = 0.88;
 
-function part(parent, geo, m, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
+function part(parent: THREE.Object3D, geo: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
   const o = new THREE.Mesh(geo, m);
   o.position.set(x, y, z); o.rotation.set(rx, ry, rz); o.castShadow = true; parent.add(o);
   return o;
 }
-const cyl = (a, b, h, n = 7) => new THREE.CylinderGeometry(a, b, h, n);
-const joint = (p, x, y, z) => { const g = new THREE.Group(); g.position.set(x, y, z); p.add(g); return g; };
+const cyl = (a: number, b: number, h: number, n = 7) => new THREE.CylinderGeometry(a, b, h, n);
+const joint = (p: THREE.Object3D, x: number, y: number, z: number) => { const g = new THREE.Group(); g.position.set(x, y, z); p.add(g); return g; };
 
 function build() {
   const root = new THREE.Group(), body = joint(root, 0, 0, 0);
@@ -23,7 +24,7 @@ function build() {
     const hip = joint(body, s * 0.11, 0.88, 0); part(hip, cyl(0.095, 0.08, 0.46), ROBE, 0, -0.22, 0);
     const knee = joint(hip, 0, -0.44, 0); part(knee, cyl(0.075, 0.055, 0.42), ROBE, 0, -0.2, 0);
     const ankle = joint(knee, 0, -SHIN, 0); part(ankle, new THREE.BoxGeometry(0.11, 0.08, 0.27), LEATHER, 0, -0.005, 0.05);
-    return { hip, knee, ankle, side: s, x: 0, z: 0 };
+    return { hip, knee, ankle, side: s, x: 0, z: 0, fz: 0, raise: 0, tip: 0, floor: 0 };
   });
   const skirt = part(body, cyl(0.2, 0.33, 0.62, 9), COAT, 0, 0.72, 0);
   const torso = joint(body, 0, 0.98, 0);
@@ -53,39 +54,42 @@ function build() {
   return { root, body, legs, skirt, torso, head, tail, arms, bag };
 }
 
-export function makePlayer(scene, onStep) {
+export function makePlayer(scene: THREE.Scene, onStep: (x: number, y: number, z: number, strength: number) => void) {
   const m = build(); scene.add(m.root);
   const pos = new THREE.Vector3(START.x, heightAt(START.x, START.z), START.z);
   const vel = new THREE.Vector3(), want = new THREE.Vector3(), n = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), q = new THREE.Quaternion(), q2 = new THREE.Quaternion();
-  const state = { pos, vel, facing: Math.PI, speed: 0, edge: false, place };
+  const prev = pos.clone(), view = pos.clone();     // view: الموضع المرسوم بين خطوتين
+  let turned = Math.PI;
+  const state = { pos, vel, view, facing: Math.PI, speed: 0, edge: false, place, fixedUpdate, render };
   const cloak = makeCloth(scene, CLOAK);
-  let phase = 0, foot = -1, idle = 0, sink = 0;
+  let shown = Math.PI, phase = 0, foot = -1, idle = 0, sink = 0;
 
   const MAX = 160, prints = new THREE.InstancedMesh(new THREE.CircleGeometry(0.13, 7).rotateX(-Math.PI / 2).scale(0.62, 1, 1.25),
     new THREE.MeshBasicMaterial({ color: '#3d2028', transparent: true, opacity: 0.34, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }), MAX);
   prints.count = 0; prints.frustumCulled = false; scene.add(prints);
   let made = 0; const o = new THREE.Object3D();
-  function print({ x, z }) {
+  function print({ x, z }: { x: number; z: number }) {
     o.position.set(x, heightAt(x, z) + 0.025, z);
-    o.quaternion.setFromUnitVectors(up, normalAt(x, z, n)).multiply(q2.setFromAxisAngle(up, state.facing));
+    o.quaternion.setFromUnitVectors(up, normalAt(x, z, n)).multiply(q2.setFromAxisAngle(up, shown));
     o.updateMatrix(); prints.setMatrixAt(made++ % MAX, o.matrix);
     prints.count = Math.min(made, MAX); prints.instanceMatrix.needsUpdate = true;
   }
 
-  function place(x, z, facing) { pos.set(x, heightAt(x, z), z); state.facing = facing; vel.set(0, 0, 0); }
+  function place(x: number, z: number, facing: number) { pos.set(x, heightAt(x, z), z); prev.copy(pos); view.copy(pos); state.facing = turned = shown = facing; vel.set(0, 0, 0); }
 
   // dir: اتجاه أفقي طوله من 0 إلى 1، run: ركض
-  state.update = (dt, dir, run) => {
+  function fixedUpdate(dt: number, dir: THREE.Vector3, run: boolean) {
+    prev.copy(pos); turned = state.facing;
     normalAt(pos.x, pos.z, n);
     const amount = Math.min(1, dir.length());
-    let target = amount * (run ? RUN : WALK);
-    if (amount > 0) target *= 1 + 0.75 * Math.max(-0.75, Math.min(0.12, (n.x * dir.x + n.z * dir.z) / amount)); // الصعود أبطأ
+    let target = amount * (run ? PLAYER.run : PLAYER.walk);
+    if (amount > 0) target *= 1 + PLAYER.uphill * Math.max(-0.75, Math.min(PLAYER.downhillBonus, (n.x * dir.x + n.z * dir.z) / amount)); // الصعود أبطأ
     want.copy(dir).setLength(amount > 0 ? target : 0);
-    vel.lerp(want, 1 - Math.exp(-dt * (amount > 0 ? 7 : 11)));
+    vel.lerp(want, 1 - Math.exp(-dt * (amount > 0 ? PLAYER.accel : PLAYER.brake)));
     const x0 = pos.x, z0 = pos.z;
     pos.x += vel.x * dt; pos.z += vel.z * dt;
     for (let k = 0; k < 2; k++) for (const c of colliders) {
-      const dx = pos.x - c.x, dz = pos.z - c.z, d = Math.hypot(dx, dz), r = c.r + RADIUS;
+      const dx = pos.x - c.x, dz = pos.z - c.z, d = Math.hypot(dx, dz), r = c.r + PLAYER.radius;
       if (d < r && d > 1e-5) { pos.x = c.x + dx / d * r; pos.z = c.z + dz / d * r; }
     }
     const bx = Math.max(-BOUNDS.x, Math.min(BOUNDS.x, pos.x)), bz = Math.min(BOUNDS.near, pos.z);
@@ -94,33 +98,34 @@ export function makePlayer(scene, onStep) {
     const ground = heightAt(pos.x, pos.z);
     pos.y += (ground - pos.y) * (1 - Math.exp(-dt * 22));
 
-    state.speed = dt > 0 ? Math.min(RUN * 1.2, Math.hypot(pos.x - x0, pos.z - z0) / dt) : 0; // السرعة الفعلية، فلا يمشي في مكانه أمام السور
+    state.speed = Math.min(PLAYER.run * 1.2, Math.hypot(pos.x - x0, pos.z - z0) / dt); // السرعة الفعلية، فلا يمشي في مكانه أمام السور
     if (amount > 0.05) {
       let d = Math.atan2(dir.x, dir.z) - state.facing;
       d = Math.atan2(Math.sin(d), Math.cos(d));
-      state.facing += d * (1 - Math.exp(-dt * 10));
+      state.facing += d * (1 - Math.exp(-dt * PLAYER.turn));
     }
-    animate(dt);
-  };
+  }
 
-  function animate(dt) {
-    const v = state.speed, w = Math.min(1, v / 1.6), r = Math.max(0, Math.min(1, (v - WALK) / (RUN - WALK)));
+  function render(dt: number, alpha: number) {
+    view.lerpVectors(prev, pos, alpha);
+    shown = turned + Math.atan2(Math.sin(state.facing - turned), Math.cos(state.facing - turned)) * alpha;
+    const v = state.speed, w = Math.min(1, v / 1.6), r = Math.max(0, Math.min(1, (v - PLAYER.walk) / Math.max(0.1, PLAYER.run - PLAYER.walk)));
     const rate = 2.75 - r * 0.95; phase += dt * v * rate; idle += dt;
     const s = Math.sin(phase), c = Math.cos(phase), swing = w * (0.48 + r * 0.42);
     // حركة عكسية (IK): نحدد موضع كل قدم على الأرض أولاً، ثم نحسب ثني الورك والركبة
-    const cf = Math.cos(state.facing), sf = Math.sin(state.facing), reach = w * Math.min(1 / rate, 0.35 + r * 0.15);
+    const cf = Math.cos(shown), sf = Math.sin(shown), reach = w * Math.min(1 / rate, 0.35 + r * 0.15);
     let low = 0;
     m.legs.forEach((l, i) => {
       const a = i ? s : -s, lift = Math.max(0, i ? c : -c);
       l.fz = a * reach - r * 0.06 + (1 - w) * l.side * 0.05; l.raise = lift * w * (0.09 + r * 0.24); l.tip = lift * w * (0.35 + r * 0.5);
-      l.x = pos.x + cf * l.side * 0.11 + sf * l.fz; l.z = pos.z - sf * l.side * 0.11 + cf * l.fz;
-      l.floor = heightAt(l.x, l.z) - pos.y; low = Math.min(low, l.floor);
+      l.x = view.x + cf * l.side * 0.11 + sf * l.fz; l.z = view.z - sf * l.side * 0.11 + cf * l.fz;
+      l.floor = heightAt(l.x, l.z) - view.y; low = Math.min(low, l.floor);
     });
     const f = Math.floor(phase / Math.PI - 0.5);
-    if (f !== foot) { foot = f; if (v > 0.4) { const l = m.legs[f & 1 ? 0 : 1]; print(l); onStep(l.x, l.floor + pos.y, l.z, r); } }
+    if (f !== foot) { foot = f; if (v > 0.4) { const l = m.legs[f & 1 ? 0 : 1]; print(l); onStep(l.x, l.floor + view.y, l.z, r); } }
     sink += (Math.max(-0.3, low) - sink) * (1 - Math.exp(-dt * 14));
     const drop = sink - w * (0.055 + r * 0.05) + Math.abs(c) * w * (0.02 + r * 0.06);
-    normalAt(pos.x, pos.z, n);
+    normalAt(view.x, view.z, n);
     const incline = Math.atan2(n.x * sf + n.z * cf, n.y);
     for (const l of m.legs) {
       const y = l.floor + l.raise + SOLE - HIP - drop, d = Math.min(THIGH + SHIN - 0.004, Math.max(0.3, Math.hypot(y, l.fz)));
@@ -138,9 +143,10 @@ export function makePlayer(scene, onStep) {
     m.skirt.scale.z = 1 + w * (0.14 + r * 0.22) * Math.abs(s); m.skirt.rotation.x = r * 0.1;
     m.tail.rotation.x = 0.12 + w * 0.25 + r * 0.65 + 0.09 * Math.sin(idle * (2.5 + r * 7));
     m.bag.rotation.x = s * w * 0.12;
-    m.root.position.copy(pos); m.root.quaternion.copy(q.setFromAxisAngle(up, state.facing));
-    m.root.updateMatrixWorld(true); cloak(dt, m.torso.matrixWorld, pos, state.facing, lean);
+    m.root.position.copy(view); m.root.quaternion.copy(q.setFromAxisAngle(up, shown));
+    m.root.updateMatrixWorld(true); cloak(dt, m.torso.matrixWorld, view, shown, lean);
   }
-  state.update(0.001, want.set(0, 0, 0), false);
+  render(0.001, 1);
   return state;
 }
+export type Player = ReturnType<typeof makePlayer>;

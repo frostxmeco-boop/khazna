@@ -1,6 +1,7 @@
 // سحب حجمية: شعاع يسير داخل طبقة من الضجيج ثلاثي الأبعاد.
 // تُرسم في خريطة صغيرة للسماء، شريحة واحدة في كل إطار، فلا تثقل على الهاتف.
 import * as THREE from 'three';
+import type { Blend } from './night';
 
 const W = 768, H = 256, SLICES = 16;
 const FULL = 'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}';
@@ -25,7 +26,7 @@ void main(){
   }
   float alpha=1.-clear;gl_FragColor=vec4(alpha>.001?light/alpha:0.,alpha,0.,1.);}`;
 
-export function makeClouds(renderer, parent, sunDir) {
+export function makeClouds(renderer: THREE.WebGLRenderer, parent: THREE.Object3D, sunDir: THREE.Vector3, now: Blend) {
   const target = new THREE.WebGLRenderTarget(W, H, { depthBuffer: false, wrapS: THREE.RepeatWrapping });
   const uniforms = { time: { value: 0 }, sun: { value: sunDir.clone().setY(0.25).normalize() } };
   const pass = new THREE.Scene(), cam = new THREE.Camera();
@@ -34,7 +35,7 @@ export function makeClouds(renderer, parent, sunDir) {
 
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(540, 32, 12, 0, 7, 0, 1.56), new THREE.ShaderMaterial({
     side: THREE.BackSide, transparent: true, depthWrite: false, fog: false,
-    uniforms: { map: { value: target.texture }, sun: { value: sunDir }, lit: { value: new THREE.Color('#ffb285') }, rose: { value: new THREE.Color('#b0707c') }, dark: { value: new THREE.Color('#40344e') } },
+    uniforms: { map: { value: target.texture }, sun: { value: sunDir }, lit: { value: now.cloudLit }, rose: { value: now.cloudMid }, dark: { value: now.cloudDark } },
     vertexShader: 'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
     fragmentShader: `uniform sampler2D map;uniform vec3 sun,lit,rose,dark;varying vec3 d;void main(){vec3 n=normalize(d);
       vec4 c=texture2D(map,vec2(atan(n.z,n.x)/6.28318+.5,asin(clamp(n.y,0.,1.))/1.5708));
@@ -45,7 +46,7 @@ export function makeClouds(renderer, parent, sunDir) {
   mesh.renderOrder = -1; mesh.frustumCulled = false; parent.add(mesh);
 
   let slice = -1;
-  return time => {
+  return (time: number) => {
     uniforms.time.value = time;
     target.scissorTest = slice >= 0;                      // المرة الأولى كاملة
     if (slice >= 0) target.scissor.set(slice * W / SLICES, 0, W / SLICES, H);

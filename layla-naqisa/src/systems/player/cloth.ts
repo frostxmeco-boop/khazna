@@ -1,11 +1,11 @@
 // عباءة يونس: قماش بنقاط متصلة (Verlet) مثبّت عند الكتفين، تحركه الجاذبية والريح والركض.
 import * as THREE from 'three';
-import { heightAt } from './terrain.js';
+import { heightAt } from '../world/terrain';
 
 const C = 9, R = 10, LEN = 1.06, STEP = 1 / 60;
 
-export function makeCloth(scene, material) {
-  const n = C * R, rest = [], pos = new Float32Array(n * 3), old = new Float32Array(n * 3), links = [], idx = [];
+export function makeCloth(scene: THREE.Scene, material: THREE.Material) {
+  const n = C * R, rest: THREE.Vector3[] = [], pos = new Float32Array(n * 3), old = new Float32Array(n * 3), links: number[][] = [], idx: number[] = [];
   for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) {
     const f = r / (R - 1), a = (c / (C - 1) - 0.5) * (2.7 - f * 0.4), w = 0.27 + f * 0.2, d = 0.2 + f * 0.16;
     rest.push(new THREE.Vector3(Math.sin(a) * w, 0.485 - f * LEN - Math.abs(Math.sin(a)) * 0.05 * (1 - f), -Math.cos(a) * d));
@@ -22,11 +22,16 @@ export function makeCloth(scene, material) {
   const v = new THREE.Vector3(), last = new THREE.Vector3(1e9, 0, 0); let left = 0, clock = 0;
 
   // anchor: مفصل الجذع بعد تحديث مصفوفته، lean: ميل الجسم إلى الأمام
-  return function update(dt, anchor, p, facing, lean) {
-    if (last.distanceTo(p) > 2) { rest.forEach((q, i) => { v.copy(q).applyMatrix4(anchor); v.toArray(pos, i * 3); v.toArray(old, i * 3); }); left = 0; }
-    last.copy(p);
+  const top = new Float32Array(C * 3), from = new Float32Array(C * 3), p = new THREE.Vector3(), p0 = new THREE.Vector3();
+  return function update(dt: number, anchor: THREE.Matrix4, at: THREE.Vector3, facing: number, lean: number) {
+    if (last.distanceTo(at) > 2) { rest.forEach((q, i) => { v.copy(q).applyMatrix4(anchor); v.toArray(pos, i * 3); v.toArray(old, i * 3); }); left = 0; p0.copy(at); from.set(pos.subarray(0, C * 3)); }
+    last.copy(at);
+    for (let c = 0; c < C; c++) v.copy(rest[c]).applyMatrix4(anchor).toArray(top, c * 3);
     const cs = Math.cos(facing), sn = Math.sin(facing);
-    for (left = Math.min(left + dt, 0.05); left >= STEP; left -= STEP) {
+    left = Math.min(left + dt, 0.1);
+    const steps = Math.floor(left / STEP); left -= steps * STEP;
+    for (let s = 1; s <= steps; s++) {
+      const k0 = s / steps; p.lerpVectors(p0, at, k0);        // الكتفان ينتقلان بالتدريج بين الخطوات، لا دفعة واحدة
       clock += STEP;
       const gust = 1.1 + 0.8 * Math.sin(clock * 0.9) + 0.5 * Math.sin(clock * 2.7);
       for (let i = C; i < n; i++) {
@@ -34,10 +39,10 @@ export function makeCloth(scene, material) {
         for (let a = 0; a < 3; a++) {
           const vel = (pos[k + a] - old[k + a]) / STEP, air = a === 0 ? gust * 0.95 + flutter * cs * 0.6 : a === 2 ? gust * 0.32 - flutter * sn * 0.6 : 0;
           old[k + a] = pos[k + a];
-          pos[k + a] += (vel + ((air - vel) * 2.1 - (a === 1 ? 9.8 : 0)) * STEP) * STEP;
+          pos[k + a] += (vel + ((air - vel) * 1.5 - (a === 1 ? 9.8 : 0)) * STEP) * STEP;
         }
       }
-      for (let c = 0; c < C; c++) v.copy(rest[c]).applyMatrix4(anchor).toArray(pos, c * 3);
+      for (let c = 0; c < C * 3; c++) pos[c] = from[c] + (top[c] - from[c]) * k0;
       for (let it = 0; it < 7; it++) {
         for (const [i, j, len] of links) {
           const a = i * 3, b = j * 3, dx = pos[a] - pos[b], dy = pos[a + 1] - pos[b + 1], dz = pos[a + 2] - pos[b + 2], d = Math.hypot(dx, dy, dz) || 1e-6;
@@ -55,7 +60,8 @@ export function makeCloth(scene, material) {
         }
       }
     }
-    for (let c = 0; c < C; c++) v.copy(rest[c]).applyMatrix4(anchor).toArray(pos, c * 3);
+    if (steps) { p0.copy(at); from.set(top); }
+    pos.set(top);
     g.attributes.position.needsUpdate = true; g.computeVertexNormals();
   };
 }

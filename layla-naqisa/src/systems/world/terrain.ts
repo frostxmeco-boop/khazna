@@ -1,21 +1,23 @@
 // أرض الصحراء: شبكة ارتفاعات واحدة يستعملها الرسم والمشي معاً، فلا تغوص القدم ولا تطفو.
 import * as THREE from 'three';
+import { LAB } from '../../config/world';
 
-const SIZE = 520, SEG = 150, CELL = SIZE / SEG, N = SEG + 1;
-const smooth = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+export const SIZE = 520, SEG = 150;
+const CELL = SIZE / SEG, N = SEG + 1;
+const smooth = (a: number, b: number, v: number) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 // كثبان لها ظهر حاد: |sin| مقلوبة تعطي حافة الكثيب.
-const ridge = v => 1 - Math.abs(Math.sin(v));
+const ridge = (v: number) => 1 - Math.abs(Math.sin(v));
 
 // ضجيج تراكمي يزيح سطح الأرض فلا يتكرر شكل الكثبان
-const hash = (i, j) => { const s = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return s - Math.floor(s); };
-function noise(x, z) {
+const hash = (i: number, j: number) => { const s = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return s - Math.floor(s); };
+function noise(x: number, z: number) {
   const i = Math.floor(x), j = Math.floor(z), f = smooth(0, 1, x - i), g = smooth(0, 1, z - j);
   return (hash(i, j) * (1 - f) + hash(i + 1, j) * f) * (1 - g) + (hash(i, j + 1) * (1 - f) + hash(i + 1, j + 1) * f) * g;
 }
-const fbm = (x, z) => noise(x, z) * 0.55 + noise(x * 2.1 + 7, z * 2.1) * 0.28 + noise(x * 4.3, z * 4.3 + 3) * 0.17;
+const fbm = (x: number, z: number) => noise(x, z) * 0.55 + noise(x * 2.1 + 7, z * 2.1) * 0.28 + noise(x * 4.3, z * 4.3 + 3) * 0.17;
 
-function shape(x, z) {
+function dunes(x: number, z: number) {
   const bend = (fbm(x * 0.016 + 5, z * 0.016) - 0.5) * 34, wx = x + bend + 14 * Math.sin(z * 0.021), wz = z + bend * 0.6 + 12 * Math.sin(x * 0.017);
   let h = 7.5 * ridge(wx * 0.024 + wz * 0.011 + 0.9) ** 1.6
         + 4.5 * ridge(wz * 0.031 - wx * 0.013 + 0.4) ** 1.5
@@ -26,18 +28,27 @@ function shape(x, z) {
   return h + 9 * smooth(105, 190, Math.abs(x)) + 8 * smooth(165, 235, z);
 }
 
+// رقعة مستوية للأرض التجريبية
+const labLevel = dunes(LAB.x, LAB.z);
+function shape(x: number, z: number) {
+  const k = smooth(LAB.radius, LAB.radius + LAB.blend, Math.hypot(x - LAB.x, z - LAB.z));
+  return labLevel + (dunes(x, z) - labLevel) * k;
+}
+
 const H = new Float32Array(N * N);
 for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) H[j * N + i] = shape(i * CELL - SIZE / 2, j * CELL - SIZE / 2);
 
+export const heights: Readonly<Float32Array> = H;
+
 // يطابق تقسيم PlaneGeometry للمثلثات.
-export function heightAt(x, z) {
+export function heightAt(x: number, z: number) {
   const u = Math.min(SEG - 0.001, Math.max(0, (x + SIZE / 2) / CELL)), v = Math.min(SEG - 0.001, Math.max(0, (z + SIZE / 2) / CELL));
   const i = u | 0, j = v | 0, fx = u - i, fz = v - j;
   const a = H[j * N + i], b = H[(j + 1) * N + i], c = H[(j + 1) * N + i + 1], d = H[j * N + i + 1];
   return fx + fz <= 1 ? a + fx * (d - a) + fz * (b - a) : c + (1 - fx) * (b - c) + (1 - fz) * (d - c);
 }
 
-export function normalAt(x, z, out) {
+export function normalAt(x: number, z: number, out: THREE.Vector3) {
   const e = 0.6;
   return out.set(heightAt(x - e, z) - heightAt(x + e, z), 2 * e, heightAt(x, z - e) - heightAt(x, z + e)).normalize();
 }
@@ -50,7 +61,7 @@ float ground(vec2 p){vec2 u=clamp((p+${(SIZE / 2).toFixed(1)})/${CELL.toFixed(6)
   return mix(mix(texelFetch(hmap,i,0).r,texelFetch(hmap,i+ivec2(1,0),0).r,f.x),mix(texelFetch(hmap,i+ivec2(0,1),0).r,texelFetch(hmap,i+ivec2(1,1),0).r,f.x),f.y);}`;
 
 // تموّجات الريح على الرمل القريب: تُحسب في الإضاءة دون زيادة المثلثات
-function ripples(shader) {
+function ripples(shader: THREE.WebGLProgramParametersWithUniforms) {
   shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 wp;')
     .replace('#include <begin_vertex>', '#include <begin_vertex>\nwp=position;');
   shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>

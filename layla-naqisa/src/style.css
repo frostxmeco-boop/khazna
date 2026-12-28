@@ -37,3 +37,18 @@ dd{margin:0;color:var(--dim)}
 #stick.run{border-color:var(--brass)}
 #stick.run i{background:var(--brass)}
 @media(prefers-reduced-motion:reduce){#caption{transition:none}}
+
+/* لوحة المطور */
+#dev{position:fixed;top:max(10px,env(safe-area-inset-top));left:max(10px,env(safe-area-inset-left));z-index:2;width:min(300px,calc(100vw - 20px));max-height:min(82vh,640px);overflow-y:auto;
+  padding:12px 14px 14px;background:#16141fe6;border-radius:4px;font:14px/1.6 system-ui,"Segoe UI",Tahoma,sans-serif}
+#dev h2{font-size:16px;margin:0 0 6px;line-height:36px}
+#dev h3{font-size:14px;margin:10px 0 4px;color:var(--dim)}
+#dev dl{font-size:13px;margin:0 0 8px;gap:0 12px}
+#dev dd{color:var(--ink);font-variant-numeric:tabular-nums;text-align:start}
+#dev label{display:grid;grid-template-columns:1fr auto;margin-top:4px}
+#dev output{color:var(--brass);font-variant-numeric:tabular-nums}
+#dev input{grid-column:1/-1;width:100%;height:28px;margin:0;accent-color:var(--brass);touch-action:pan-y}
+#dev .row{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+#dev button{min-height:38px;padding:6px 12px;font:inherit;background:#3a3546;color:var(--ink)}
+#dev button:hover,#dev button[aria-pressed=true]{background:var(--brass);color:var(--night)}
+#dev #dev-close{position:absolute;top:10px;left:12px}
