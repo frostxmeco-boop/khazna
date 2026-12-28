@@ -21,9 +21,10 @@ export function makeCloth(scene: THREE.Scene, material: THREE.Material) {
 
   const v = new THREE.Vector3(), last = new THREE.Vector3(1e9, 0, 0); let left = 0, clock = 0;
 
-  // anchor: مفصل الجذع بعد تحديث مصفوفته، lean: ميل الجسم إلى الأمام
+  // anchor: مفصل الجذع بعد تحديث مصفوفته، lean: ميل الجسم إلى الأمام، squat: كم نزل الورك، floor: ما يقف عليه إن كان أعلى من الرمل
   const top = new Float32Array(C * 3), from = new Float32Array(C * 3), p = new THREE.Vector3(), p0 = new THREE.Vector3();
-  return function update(dt: number, anchor: THREE.Matrix4, at: THREE.Vector3, facing: number, lean: number) {
+  return { mesh, update };
+  function update(dt: number, anchor: THREE.Matrix4, at: THREE.Vector3, facing: number, lean: number, squat: number, floor: number) {
     if (last.distanceTo(at) > 2) { rest.forEach((q, i) => { v.copy(q).applyMatrix4(anchor); v.toArray(pos, i * 3); v.toArray(old, i * 3); }); left = 0; p0.copy(at); from.set(pos.subarray(0, C * 3)); }
     last.copy(at);
     for (let c = 0; c < C; c++) v.copy(rest[c]).applyMatrix4(anchor).toArray(top, c * 3);
@@ -53,15 +54,15 @@ export function makeCloth(scene: THREE.Scene, material: THREE.Material) {
         }
         for (let i = C; i < n; i++) {                       // لا يخترق القماش الجسد ولا الرمل
           const k = i * 3, wx = pos[k] - p.x, wz = pos[k + 2] - p.z, y = pos[k + 1] - p.y;
-          const f = Math.min(1, Math.max(0, (1.45 - y) / 1)), rx = 0.27 + f * 0.17, rz = 0.18 + f * 0.15, shift = Math.max(0, y - 0.95) * lean;
+          const f = Math.min(1, Math.max(0, (1.45 - y) / 1)), rx = 0.27 + f * 0.17, rz = 0.18 + f * 0.15, shift = Math.max(0, y - 0.95 + squat) * lean;
           const lx = wx * cs - wz * sn, lz = wx * sn + wz * cs - shift, q = Math.hypot(lx / rx, lz / rz);
           if (q < 1 && q > 1e-4) { const nx = lx / q, nz = lz / q + shift; pos[k] = p.x + nx * cs + nz * sn; pos[k + 2] = p.z - nx * sn + nz * cs; }
-          if (it === 6) { const h = heightAt(pos[k], pos[k + 2]) + 0.04; if (pos[k + 1] < h) pos[k + 1] = h; }
+          if (it === 6) { const h = Math.max(floor, heightAt(pos[k], pos[k + 2])) + 0.04; if (pos[k + 1] < h) pos[k + 1] = h; }
         }
       }
     }
     if (steps) { p0.copy(at); from.set(top); }
     pos.set(top);
     g.attributes.position.needsUpdate = true; g.computeVertexNormals();
-  };
+  }
 }

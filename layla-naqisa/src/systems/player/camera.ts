@@ -1,22 +1,14 @@
-// كاميرا خلف الكتف: يديرها اللاعب، وتلحق به بهدوء إن تركها، ولا تدخل في الرمل أو الصخر.
+// كاميرا خلف الكتف: يديرها اللاعب، وتلحق به بهدوء إن تركها، ولا تخترق رملاً ولا جداراً.
 import * as THREE from 'three';
 import { CAMERA } from '../../config/camera';
-import { WALL_Z } from '../../config/world';
-import { colliders } from '../world';
-import { heightAt } from '../world/terrain';
+import type { Character } from '../physics/character';
 import type { Input } from './input';
 import type { Player } from './index';
 
-export function makeCamera(player: Player) {
+export function makeCamera(player: Player, body: Character) {
   const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 1200);
-  const focus = new THREE.Vector3(), dir = new THREE.Vector3(), p = new THREE.Vector3();
-  let want = CAMERA.distance, dist = want, rest = 9, side = CAMERA.shoulder;
-  
-  const blocked = (v: THREE.Vector3) => {
-    if (v.y < heightAt(v.x, v.z) + 0.35 || v.z < WALL_Z + 4.6) return true;
-    for (const c of colliders) if (v.y < c.top + 0.2 && (v.x - c.x) ** 2 + (v.z - c.z) ** 2 < (c.r + 0.25) ** 2) return true;
-    return false;
-  };
+  const focus = new THREE.Vector3(), from = new THREE.Vector3(), arm = new THREE.Vector3(), p = new THREE.Vector3();
+  let want = CAMERA.distance, dist = want, rest = 9;
 
   const rig = { camera, yaw: 0, pitch: 0.16, resize, update, snap };
   function resize(w: number, h: number) { camera.aspect = w / h; camera.fov = w < h ? 68 : 55; camera.updateProjectionMatrix(); }
@@ -27,19 +19,21 @@ export function makeCamera(player: Player) {
     input.lookX = input.lookY = input.zoom = 0;
     if (rest > CAMERA.followDelay && player.speed > 0.5) rig.yaw += Math.sin(player.facing + Math.PI - rig.yaw) * dt * CAMERA.followSpeed;
 
-    p.copy(player.view); p.y += CAMERA.height;
-    focus.lerp(p, 1 - Math.exp(-dt * 12));
-    dir.set(Math.sin(rig.yaw) * Math.cos(rig.pitch), Math.sin(rig.pitch), Math.cos(rig.yaw) * Math.cos(rig.pitch));
-    let free = want;
-    for (let d = 0.5; d <= want; d += 0.2) if (blocked(p.copy(focus).addScaledVector(dir, d))) { free = Math.max(0.7, d - 0.25); break; }
-    side += ((free > 2 ? CAMERA.shoulder : 0) - side) * (1 - Math.exp(-dt * 5));           // يونس إلى اليسار قليلاً كي لا يحجب ما أمامه
+    head(p); focus.lerp(p, 1 - Math.exp(-dt * 12));
+    // نقطة النظر تتأخر عن يونس قليلاً: إن حال بينهما جدار رجعت إليه
+    arm.subVectors(focus, p); const lag = arm.length();
+    if (lag > 0.01) from.copy(p).addScaledVector(arm.divideScalar(lag), body.sweep(p, arm, lag, CAMERA.radius)); else from.copy(p);
+
+    // ذراع واحدة من الرأس إلى خلف الكتف، فما لم تعترضها الجدران بقيت الكاميرا في مكان مكشوف
+    camera.rotation.set(-rig.pitch, rig.yaw, 0, 'YXZ');
+    arm.set(CAMERA.shoulder / want, 0, 1).applyQuaternion(camera.quaternion);
+    const k = arm.length(), free = Math.max(0.05, body.sweep(from, arm.divideScalar(k), want * k, CAMERA.radius) / k);
     dist = free < dist ? free : dist + (free - dist) * (1 - Math.exp(-dt * 4));   // اقتراب فوري، وابتعاد متدرج
-    camera.position.copy(focus).addScaledVector(dir, dist);
-    camera.lookAt(focus);
-    p.copy(camera.position); camera.translateX(side);
-    if (blocked(camera.position)) camera.position.copy(p);
+    camera.position.copy(from).addScaledVector(arm, dist * k);
+    player.show(dist > CAMERA.hide);
   }
-  function snap() { focus.copy(player.view); focus.y += CAMERA.height; dist = want; }
+  const head = (v: THREE.Vector3) => { v.copy(player.view); v.y += CAMERA.height + (CAMERA.low - CAMERA.height) * player.squat; };
+  function snap() { head(focus); dist = want; }
   rig.snap();
   return rig;
 }

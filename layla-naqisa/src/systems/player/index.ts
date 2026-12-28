@@ -1,8 +1,8 @@
 // يونس الورّاق: شكله ومشيته وآثار قدميه.
 import * as THREE from 'three';
-import { PLAYER } from '../../config/player';
+import { BODY, CLIMB, PLAYER } from '../../config/player';
 import { BOUNDS, START } from '../../config/world';
-import { colliders } from '../world';
+import type { Character } from '../physics/character';
 import { heightAt, normalAt } from '../world/terrain';
 import { makeCloth } from './cloth';
 
@@ -54,97 +54,184 @@ function build() {
   return { root, body, legs, skirt, torso, head, tail, arms, bag };
 }
 
-export function makePlayer(scene: THREE.Scene, onStep: (x: number, y: number, z: number, strength: number) => void) {
+export interface Command { dir: THREE.Vector3; run: boolean; jump: boolean; dodge: boolean; crouch: boolean }
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a)), clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+const ease = (k: number) => { const t = clamp(k, 0, 1); return t * t * (3 - 2 * t); };
+
+export function makePlayer(scene: THREE.Scene, body: Character, onStep: (x: number, y: number, z: number, strength: number) => void) {
   const m = build(); scene.add(m.root);
   const pos = new THREE.Vector3(START.x, heightAt(START.x, START.z), START.z);
-  const vel = new THREE.Vector3(), want = new THREE.Vector3(), n = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), q = new THREE.Quaternion(), q2 = new THREE.Quaternion();
+  const vel = new THREE.Vector3(), want = new THREE.Vector3(), n = new THREE.Vector3(0, 1, 0), up = new THREE.Vector3(0, 1, 0), q = new THREE.Quaternion(), q2 = new THREE.Quaternion();
   const prev = pos.clone(), view = pos.clone();     // view: الموضع المرسوم بين خطوتين
   let turned = Math.PI;
-  const state = { pos, vel, view, facing: Math.PI, speed: 0, edge: false, place, fixedUpdate, render };
+  const state = { pos, vel, view, facing: Math.PI, speed: 0, edge: false, grounded: true, crouched: false, squat: 0, get mode() { return mode(); }, place, show, fixedUpdate, render };
   const cloak = makeCloth(scene, CLOAK);
   let shown = Math.PI, phase = 0, foot = -1, idle = 0, sink = 0;
+
+  // الحركة
+  let vy = 0, coyote = 0, jumpAsk = 0, dodgeAsk = 0, wantLow = false, hopped = false, base = pos.y;
+  let rise = 0, risen = 0;                          // يخفي قفزة الجسم المفاجئة فوق كل درجة
+  let dodge = 0, wait = 0; const dodgeDir = new THREE.Vector3();
+  let climb: { t: number; time: number; from: THREE.Vector3; to: THREE.Vector3; dx: number; dz: number } | null = null;
+  // الشكل
+  let air = 0, dip = 0, roll = 0, haul = 0;
 
   const MAX = 160, prints = new THREE.InstancedMesh(new THREE.CircleGeometry(0.13, 7).rotateX(-Math.PI / 2).scale(0.62, 1, 1.25),
     new THREE.MeshBasicMaterial({ color: '#3d2028', transparent: true, opacity: 0.34, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }), MAX);
   prints.count = 0; prints.frustumCulled = false; scene.add(prints);
-  let made = 0; const o = new THREE.Object3D();
+  let made = 0; const o = new THREE.Object3D(), slope = new THREE.Vector3();
   function print({ x, z }: { x: number; z: number }) {
     o.position.set(x, heightAt(x, z) + 0.025, z);
-    o.quaternion.setFromUnitVectors(up, normalAt(x, z, n)).multiply(q2.setFromAxisAngle(up, shown));
+    o.quaternion.setFromUnitVectors(up, normalAt(x, z, slope)).multiply(q2.setFromAxisAngle(up, shown));
     o.updateMatrix(); prints.setMatrixAt(made++ % MAX, o.matrix);
     prints.count = Math.min(made, MAX); prints.instanceMatrix.needsUpdate = true;
   }
 
-  function place(x: number, z: number, facing: number) { pos.set(x, heightAt(x, z), z); prev.copy(pos); view.copy(pos); state.facing = turned = shown = facing; vel.set(0, 0, 0); }
+  const mode = () => climb ? 'تسلق' : dodge > 0 ? 'تفادٍ' : !state.grounded ? 'في الهواء' : state.crouched ? 'انحناء' : state.speed < 0.15 ? 'وقوف' : state.speed > (PLAYER.walk + PLAYER.run) / 2 ? 'ركض' : 'مشي';
+  function show(on: boolean) { m.root.visible = cloak.mesh.visible = on; }
+  function posture(low: boolean) { state.crouched = low; body.setHeight(low ? BODY.low : BODY.stand); }
+  function place(x: number, z: number, facing: number) {
+    pos.set(x, heightAt(x, z), z); prev.copy(pos); view.copy(pos); state.facing = turned = shown = facing; vel.set(0, 0, 0);
+    vy = coyote = jumpAsk = dodgeAsk = rise = risen = dodge = wait = dip = 0; climb = null; hopped = wantLow = false; base = pos.y; state.grounded = true; state.speed = 0;
+    n.copy(up); posture(false);
+  }
 
-  // dir: اتجاه أفقي طوله من 0 إلى 1، run: ركض
-  function fixedUpdate(dt: number, dir: THREE.Vector3, run: boolean) {
-    prev.copy(pos); turned = state.facing;
-    normalAt(pos.x, pos.z, n);
-    const amount = Math.min(1, dir.length());
-    let target = amount * (run ? PLAYER.run : PLAYER.walk);
-    if (amount > 0) target *= 1 + PLAYER.uphill * Math.max(-0.75, Math.min(PLAYER.downhillBonus, (n.x * dir.x + n.z * dir.z) / amount)); // الصعود أبطأ
-    want.copy(dir).setLength(amount > 0 ? target : 0);
-    vel.lerp(want, 1 - Math.exp(-dt * (amount > 0 ? PLAYER.accel : PLAYER.brake)));
-    const x0 = pos.x, z0 = pos.z;
-    pos.x += vel.x * dt; pos.z += vel.z * dt;
-    for (let k = 0; k < 2; k++) for (const c of colliders) {
-      const dx = pos.x - c.x, dz = pos.z - c.z, d = Math.hypot(dx, dz), r = c.r + PLAYER.radius;
-      if (d < r && d > 1e-5) { pos.x = c.x + dx / d * r; pos.z = c.z + dz / d * r; }
+  /** يبحث عن حافة أمام يونس يمكن تسلقها ولها متسع فوقها */
+  function tryClimb(dx: number, dz: number) {
+    const reach = BODY.radius + CLIMB.reach, dir = { x: dx, y: 0, z: dz };
+    let wall = Infinity;
+    for (const h of [0.12, 0.42, 0.8, 1.2, 1.48]) {
+      const hit = body.ray({ x: pos.x, y: pos.y + h, z: pos.z }, dir, reach);
+      if (hit && Math.abs(hit.ny) < 0.5 && -(hit.nx * dx + hit.nz * dz) > 0.5) wall = Math.min(wall, hit.distance);
     }
-    const bx = Math.max(-BOUNDS.x, Math.min(BOUNDS.x, pos.x)), bz = Math.min(BOUNDS.near, pos.z);
-    state.edge = bx !== pos.x || bz !== pos.z;
-    pos.x = bx; pos.z = Math.max(BOUNDS.far, bz);
-    const ground = heightAt(pos.x, pos.z);
-    pos.y += (ground - pos.y) * (1 - Math.exp(-dt * 22));
+    if (wall === Infinity) return false;
+    const floor = state.grounded ? pos.y : base, tx = pos.x + dx * (wall + BODY.radius), tz = pos.z + dz * (wall + BODY.radius), high = floor + CLIMB.max + 0.02 - pos.y;
+    const top = body.floor(tx, pos.y, tz, high, 0);
+    if (top === null || top - pos.y < (state.grounded ? CLIMB.min : CLIMB.airMin)) return false;
+    const low = !body.fits(tx, top, tz, BODY.stand);
+    if (low && !body.fits(tx, top, tz, BODY.low) || !body.fits(pos.x, top, pos.z, BODY.low)) return false;
+    if (low !== state.crouched) posture(low);
+    wantLow = low;
+    climb = { t: 0, time: CLIMB.time + CLIMB.perMeter * (top - pos.y), from: pos.clone(), to: new THREE.Vector3(tx, top, tz), dx, dz };
+    vy = 0; vel.set(0, 0, 0); jumpAsk = coyote = dodge = 0; hopped = false; state.grounded = false; state.speed = 0;
+    return true;
+  }
+  function climbing(c: NonNullable<typeof climb>, dt: number) {
+    c.t += dt; const k = Math.min(1, c.t / c.time), a = ease((k - 0.45) / 0.55);
+    pos.set(c.from.x + (c.to.x - c.from.x) * a, c.from.y + (c.to.y - c.from.y) * ease(k / 0.65), c.from.z + (c.to.z - c.from.z) * a);
+    state.facing += wrap(Math.atan2(c.dx, c.dz) - state.facing) * (1 - Math.exp(-dt * 14));
+    if (k === 1) { climb = null; state.grounded = true; coyote = PLAYER.coyote; base = pos.y; n.copy(up); vel.set(c.dx, 0, c.dz).multiplyScalar(CLIMB.exit); }
+  }
 
-    state.speed = Math.min(PLAYER.run * 1.2, Math.hypot(pos.x - x0, pos.z - z0) / dt); // السرعة الفعلية، فلا يمشي في مكانه أمام السور
-    if (amount > 0.05) {
-      let d = Math.atan2(dir.x, dir.z) - state.facing;
-      d = Math.atan2(Math.sin(d), Math.cos(d));
-      state.facing += d * (1 - Math.exp(-dt * PLAYER.turn));
+  function fixedUpdate(dt: number, { dir, run, jump, dodge: dodgeKey, crouch }: Command) {
+    prev.copy(pos); turned = state.facing; risen = rise; rise *= Math.exp(-dt * 13);
+    jumpAsk = jump ? PLAYER.buffer : jumpAsk - dt; dodgeAsk = dodgeKey ? PLAYER.buffer : dodgeAsk - dt;
+    wait -= dt; coyote -= dt; dodge -= dt; state.edge = false;
+    if (climb) { climbing(climb, dt); return; }
+
+    const amount = Math.min(1, dir.length()), was = state.grounded;
+    if (was) coyote = PLAYER.coyote;
+    if (crouch) wantLow = !wantLow;
+    if (jumpAsk > 0 && wantLow) wantLow = false;                                   // القفز ينهي الانحناء إن اتسع المكان
+    if (state.crouched && !wantLow && body.fits(pos.x, pos.y, pos.z, BODY.stand)) posture(false);
+    else if (!state.crouched && wantLow && was) posture(true);
+
+    const fx = amount > 0.2 ? dir.x / amount : Math.sin(state.facing), fz = amount > 0.2 ? dir.z / amount : Math.cos(state.facing);
+    if (jumpAsk > 0 || hopped && amount > 0.3) { if (tryClimb(fx, fz)) return; }
+    if (jumpAsk > 0 && coyote > 0 && !state.crouched) {
+      vy = Math.sqrt(2 * PLAYER.gravity * PLAYER.jump); state.grounded = false; hopped = true; jumpAsk = coyote = dodge = 0;
     }
+    if (dodgeAsk > 0 && state.grounded && wait <= 0) {
+      dodge = PLAYER.dodgeTime; wait = PLAYER.dodgeTime + PLAYER.dodgeWait; dodgeAsk = 0;
+      dodgeDir.set(fx, 0, fz).multiplyScalar(amount > 0.2 ? 1 : -1);               // بلا اتجاه يرتد إلى الخلف
+    }
+
+    if (dodge > 0) vel.copy(dodgeDir).multiplyScalar(PLAYER.dodgeSpeed * (PLAYER.dodgeEnd + (1 - PLAYER.dodgeEnd) * dodge / PLAYER.dodgeTime));
+    else {
+      let target = amount * (state.crouched ? PLAYER.crouch : run ? PLAYER.run : PLAYER.walk);
+      if (amount > 0 && state.grounded) target *= 1 + PLAYER.uphill * clamp((n.x * dir.x + n.z * dir.z) / amount, -0.75, PLAYER.downhillBonus); // الصعود أبطأ
+      want.copy(dir).setLength(amount > 0 ? target : 0);
+      const rate = state.grounded ? amount > 0 ? PLAYER.accel : PLAYER.brake : amount > 0 ? PLAYER.airAccel : PLAYER.airBrake;
+      vel.lerp(want, 1 - Math.exp(-dt * rate));
+    }
+    vy = state.grounded ? -PLAYER.gravity * dt : Math.max(-PLAYER.fallMax, vy - PLAYER.gravity * dt);
+
+    const x = clamp(pos.x + vel.x * dt, -BOUNDS.x, BOUNDS.x) - pos.x, z = clamp(pos.z + vel.z * dt, BOUNDS.far, BOUNDS.near) - pos.z;
+    state.edge = Math.abs(pos.x + vel.x * dt) > BOUNDS.x || pos.z + vel.z * dt > BOUNDS.near;
+    const go = body.move(pos, x, vy * dt, z);
+    pos.x += go.x; pos.y += go.y; pos.z += go.z;
+    const under = heightAt(pos.x, pos.z); if (pos.y < under - 0.3) { pos.y = under; go.grounded = true; }
+
+    state.speed = Math.min(PLAYER.dodgeSpeed, Math.hypot(go.x, go.z) / dt);         // السرعة الفعلية، فلا يمشي في مكانه أمام السور
+    if (vy > 0 && go.y < vy * dt * 0.5) vy = 0;                                     // اصطدم رأسه
+    state.grounded = vy <= 0 && go.grounded;
+    if (state.grounded) {
+      const h = body.ray({ x: pos.x, y: pos.y + 0.4, z: pos.z }, { x: 0, y: -1, z: 0 }, 0.9);
+      if (h && h.distance > 0 && h.ny > 0.5) n.set(h.nx, h.ny, h.nz); else n.copy(up);
+      if (was) rise = clamp(rise - (go.y + (n.x * go.x + n.z * go.z) / n.y), -0.4, 0.4);
+      else dip = Math.max(dip, clamp(-vy / 9, 0, 1));                               // انثناء الركبتين عند الهبوط
+      base = pos.y; hopped = false; vy = 0;
+    } else {
+      if (was && vy <= 0) vy = 0;                                                   // يبدأ السقوط من السكون
+      n.copy(up);
+      if (dodge <= 0) { vel.x = go.x / dt; vel.z = go.z / dt; }                     // الجدار يوقف الاندفاع في الهواء
+    }
+    if (amount > 0.05) state.facing += wrap(Math.atan2(dir.x, dir.z) - state.facing) * (1 - Math.exp(-dt * PLAYER.turn));
   }
 
   function render(dt: number, alpha: number) {
-    view.lerpVectors(prev, pos, alpha);
-    shown = turned + Math.atan2(Math.sin(state.facing - turned), Math.cos(state.facing - turned)) * alpha;
-    const v = state.speed, w = Math.min(1, v / 1.6), r = Math.max(0, Math.min(1, (v - PLAYER.walk) / Math.max(0.1, PLAYER.run - PLAYER.walk)));
-    const rate = 2.75 - r * 0.95; phase += dt * v * rate; idle += dt;
-    const s = Math.sin(phase), c = Math.cos(phase), swing = w * (0.48 + r * 0.42);
+    view.lerpVectors(prev, pos, alpha); view.y += risen + (rise - risen) * alpha;
+    shown = turned + wrap(state.facing - turned) * alpha;
+    const near = (a: number, b: number, k: number) => a + (b - a) * (1 - Math.exp(-dt * k));
+    state.squat = near(state.squat, state.crouched ? 1 : 0, 10); air = near(air, state.grounded || climb ? 0 : 1, climb ? 14 : 12);
+    dip = near(dip, 0, 7); roll = near(roll, dodge > 0 ? 1 : 0, dodge > 0 ? 22 : 9); haul = near(haul, climb ? 1 : 0, 14);
+    const low = state.squat, ground = (1 - air) * (1 - haul), over = climb ? ease((climb.t / climb.time - 0.4) / 0.6) : 1;
+
+    const v = state.speed, w = Math.min(1, v / 1.6) * ground * (1 - roll * 0.7), r = clamp((v - PLAYER.walk) / Math.max(0.1, PLAYER.run - PLAYER.walk), 0, 1) * (1 - low);
+    const rate = 2.75 - r * 0.95 + low * 0.5; phase += dt * Math.min(v, PLAYER.run * 1.2) * rate * ground; idle += dt;
+    const s = Math.sin(phase), c = Math.cos(phase), swing = w * (0.48 + r * 0.42) * (1 - low * 0.4);
     // حركة عكسية (IK): نحدد موضع كل قدم على الأرض أولاً، ثم نحسب ثني الورك والركبة
     const cf = Math.cos(shown), sf = Math.sin(shown), reach = w * Math.min(1 / rate, 0.35 + r * 0.15);
-    let low = 0;
+    let lowest = 0;
     m.legs.forEach((l, i) => {
       const a = i ? s : -s, lift = Math.max(0, i ? c : -c);
-      l.fz = a * reach - r * 0.06 + (1 - w) * l.side * 0.05; l.raise = lift * w * (0.09 + r * 0.24); l.tip = lift * w * (0.35 + r * 0.5);
+      l.fz = a * reach - r * 0.06 + (1 - w) * l.side * (0.05 + low * 0.1); l.raise = lift * w * (0.09 + r * 0.24); l.tip = lift * w * (0.35 + r * 0.5);
       l.x = view.x + cf * l.side * 0.11 + sf * l.fz; l.z = view.z - sf * l.side * 0.11 + cf * l.fz;
-      l.floor = heightAt(l.x, l.z) - view.y; low = Math.min(low, l.floor);
+      const h = ground > 0.05 ? body.floor(l.x, view.y, l.z, 0.45, 0.4) : null;      // خارج الحافة تبقى القدم على مستواها
+      l.floor = near(l.floor, h === null ? 0 : (h - view.y) * ground, 26); lowest = Math.min(lowest, l.floor);
+      // في الهواء والتسلق: ساق مثنية وأخرى ممدودة
+      l.fz += (i ? 0.2 : -0.16) * air + (i ? 0.24 : -0.05) * haul; l.raise += (i ? 0.28 : 0.12) * air + (i ? 0.38 : 0.1) * haul * (1.2 - over); l.tip += 0.45 * air;
     });
     const f = Math.floor(phase / Math.PI - 0.5);
-    if (f !== foot) { foot = f; if (v > 0.4) { const l = m.legs[f & 1 ? 0 : 1]; print(l); onStep(l.x, l.floor + view.y, l.z, r); } }
-    sink += (Math.max(-0.3, low) - sink) * (1 - Math.exp(-dt * 14));
-    const drop = sink - w * (0.055 + r * 0.05) + Math.abs(c) * w * (0.02 + r * 0.06);
-    normalAt(view.x, view.z, n);
-    const incline = Math.atan2(n.x * sf + n.z * cf, n.y);
+    if (f !== foot) {
+      foot = f; const l = m.legs[f & 1 ? 0 : 1];
+      if (v > 0.4 && ground > 0.9 && Math.abs(l.floor + view.y - heightAt(l.x, l.z)) < 0.12) { print(l); onStep(l.x, l.floor + view.y, l.z, r); }   // الأثر على الرمل وحده
+    }
+    sink = near(sink, Math.max(-0.3, lowest), 14);
+    const bend = low * 0.4 + dip * 0.24 + roll * 0.24, drop = sink - w * (0.055 + r * 0.05) + Math.abs(c) * w * (0.02 + r * 0.06) - bend;
+    const incline = Math.atan2(n.x * sf + n.z * cf, n.y) * ground;
     for (const l of m.legs) {
       const y = l.floor + l.raise + SOLE - HIP - drop, d = Math.min(THIGH + SHIN - 0.004, Math.max(0.3, Math.hypot(y, l.fz)));
       l.hip.rotation.x = -Math.atan2(l.fz, -y) - Math.acos((THIGH ** 2 + d * d - SHIN ** 2) / (2 * THIGH * d));
       l.knee.rotation.x = Math.PI - Math.acos((THIGH ** 2 + SHIN ** 2 - d * d) / (2 * THIGH * SHIN));
       l.ankle.rotation.x = -l.hip.rotation.x - l.knee.rotation.x + incline + l.tip;
     }
+    const pull = haul * (climb ? -2.75 + over * 2.1 : -0.65);                       // اليدان إلى الحافة، ثم تدفعان الجسم فوقها
     m.arms.forEach((a, i) => {
-      a.sh.rotation.x = (i ? s : -s) * swing * 0.8; a.sh.rotation.z = (i ? 1 : -1) * (0.1 + 0.02 * Math.sin(idle * 1.6));
-      a.el.rotation.x = -0.18 - r * 1.05 - w * 0.12;
+      a.sh.rotation.x = ((i ? s : -s) * swing * 0.8 - low * 0.35 - air * 0.5 - roll * 0.5) * (1 - haul) + pull;
+      a.sh.rotation.z = (i ? 1 : -1) * (0.1 + 0.02 * Math.sin(idle * 1.6) + air * 0.55 * (1 - haul) + roll * 0.25);
+      a.el.rotation.x = -0.18 - r * 1.05 - w * 0.12 - low * 0.6 - roll * 0.6 - air * 0.35;
     });
     m.body.position.y = drop;
-    const lean = w * 0.05 + r * 0.2 - incline * 0.25; m.torso.rotation.x = lean; m.torso.rotation.y = s * swing * 0.18; m.head.rotation.y = -m.torso.rotation.y;
+    const back = roll * (Math.cos(Math.atan2(dodgeDir.x, dodgeDir.z) - shown) < 0 ? -0.15 : 0.45);
+    const lean = w * 0.05 + r * 0.2 - incline * 0.25 + low * 0.72 + dip * 0.3 + air * 0.12 + haul * 0.3 * over + back;
+    m.torso.rotation.x = lean; m.torso.rotation.y = s * swing * 0.18; m.head.rotation.y = -m.torso.rotation.y; m.head.rotation.x = -(low * 0.55 + dip * 0.15 + roll * 0.2);
     m.torso.scale.y = 1 + 0.012 * Math.sin(idle * 1.8);
-    m.skirt.scale.z = 1 + w * (0.14 + r * 0.22) * Math.abs(s); m.skirt.rotation.x = r * 0.1;
+    m.skirt.scale.y = 1 - bend * 0.75; m.skirt.position.y = 0.98 - 0.26 * m.skirt.scale.y; m.skirt.scale.z = 1 + w * (0.14 + r * 0.22) * Math.abs(s) + bend * 0.7; m.skirt.rotation.x = r * 0.1;
     m.tail.rotation.x = 0.12 + w * 0.25 + r * 0.65 + 0.09 * Math.sin(idle * (2.5 + r * 7));
     m.bag.rotation.x = s * w * 0.12;
     m.root.position.copy(view); m.root.quaternion.copy(q.setFromAxisAngle(up, shown));
-    m.root.updateMatrixWorld(true); cloak(dt, m.torso.matrixWorld, view, shown, lean);
+    m.root.updateMatrixWorld(true); cloak.update(dt, m.torso.matrixWorld, view, shown, lean, bend, state.grounded ? view.y - 0.05 : -1e9);
   }
   render(0.001, 1);
   return state;

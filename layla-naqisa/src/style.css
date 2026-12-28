@@ -36,6 +36,14 @@ dd{margin:0;color:var(--dim)}
 #stick i{position:absolute;left:50%;top:50%;width:52px;height:52px;margin:-26px 0 0 -26px;border-radius:50%;background:#f6e6d299}
 #stick.run{border-color:var(--brass)}
 #stick.run i{background:var(--brass)}
+#pad{display:none;position:fixed;right:max(18px,env(safe-area-inset-right));bottom:max(22px,env(safe-area-inset-bottom));width:164px;height:164px;pointer-events:none}
+#pad button{position:absolute;width:68px;height:68px;min-height:0;padding:0 0 4px;border-radius:50%;font-size:17px;color:var(--ink);background:#16141f8c;border:2px solid #f6e6d24d;pointer-events:auto;touch-action:none}
+#pad [data-act=jump]{right:0;bottom:0;width:80px;height:80px;font-size:20px}
+#pad [data-act=dodge]{left:0;bottom:0}
+#pad [data-act=crouch]{right:6px;top:0}
+#pad button.on{background:var(--brass);color:var(--night);border-color:var(--brass)}
+@media(hover:none) and (pointer:coarse){#pad{display:block}#caption{bottom:max(200px,env(safe-area-inset-bottom));padding-inline:16px}}
+@media(hover:none) and (pointer:coarse) and (max-height:480px){#caption{bottom:20px;max-width:calc(100vw - 400px)}}
 @media(prefers-reduced-motion:reduce){#caption{transition:none}}
 
 /* لوحة المطور */

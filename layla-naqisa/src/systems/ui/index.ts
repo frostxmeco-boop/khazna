@@ -8,13 +8,13 @@ export function fail(message: string) {
 }
 
 export function makeUI(on: { play(): void; pause(): void; dev(): void }) {
-  const menu = el('menu'), start = el<HTMLButtonElement>('start'), help = el<HTMLButtonElement>('help'), line = el('caption');
+  const menu = el('menu'), start = el<HTMLButtonElement>('start'), help = el<HTMLButtonElement>('help'), line = el('caption'), pad = el('pad');
   let playing = false, begun = false, held = 0, wasHeld = false;
 
-  function play() { playing = begun = true; menu.hidden = true; help.hidden = false; on.play(); }
+  function play() { playing = begun = true; menu.hidden = true; help.hidden = pad.hidden = false; (document.activeElement as HTMLElement | null)?.blur(); on.play(); }
   function pause() {
     playing = false; on.pause();
-    menu.hidden = false; help.hidden = true; line.classList.remove('on');
+    menu.hidden = false; help.hidden = pad.hidden = true; line.classList.remove('on');
     el('intro').hidden = true; start.textContent = TEXT.resume; start.focus();
   }
   start.onclick = play;

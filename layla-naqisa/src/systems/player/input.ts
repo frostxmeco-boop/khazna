@@ -1,15 +1,27 @@
 // لوحة المفاتيح والفأرة واللمس. المفاتيح تُقرأ بموضعها (code) فتعمل واللوحة عربية.
 import { CAMERA } from '../../config/camera';
 
-export function makeInput(canvas: HTMLCanvasElement, stick: HTMLElement) {
+export function makeInput(canvas: HTMLCanvasElement, stick: HTMLElement, pad: HTMLElement) {
   const keys = new Set<string>(), knob = stick.firstElementChild as HTMLElement, R = 60;
-  const input = { x: 0, y: 0, run: false, lookX: 0, lookY: 0, zoom: 0, active: false, reset, poll };
+  const input = { x: 0, y: 0, run: false, lookX: 0, lookY: 0, zoom: 0, active: false, jump: false, dodge: false, crouch: false, reset, poll, used };
   let move: { id: number; x0: number; y0: number; x: number; y: number; run: boolean } | null = null; const looks = new Map<number, { x: number; y: number }>();
-  const USED = /^(Key[WASDQE]|Arrow\w+|Shift\w+)$/;
+  const USED = /^(Key[WASDQE]|Arrow\w+|Shift\w+|Space)$/;
+  // حركات تُضغط مرة: تبقى مطلوبة حتى تأخذها خطوة الحساب التالية
+  type Act = 'jump' | 'dodge' | 'crouch'; const ACTS: Record<string, Act> = { Space: 'jump', KeyF: 'dodge', KeyC: 'crouch' };
+  function used() { input.jump = input.dodge = input.crouch = false; }
 
-  addEventListener('keydown', e => { if (input.active && USED.test(e.code) && !e.ctrlKey && !e.metaKey) { keys.add(e.code); e.preventDefault(); } });
+  addEventListener('keydown', e => {
+    if (!input.active || e.ctrlKey || e.metaKey || (e.target as HTMLElement).closest?.('#dev')) return;
+    if (ACTS[e.code] && !e.repeat) input[ACTS[e.code]] = true;
+    if (USED.test(e.code) || ACTS[e.code]) { keys.add(e.code); e.preventDefault(); }
+  });
+  for (const b of pad.querySelectorAll<HTMLElement>('[data-act]')) {
+    b.addEventListener('pointerdown', e => { e.preventDefault(); if (input.active) { input[b.dataset.act as Act] = true; b.classList.add('on'); } });
+    for (const t of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(t, () => b.classList.remove('on'));
+    b.addEventListener('contextmenu', e => e.preventDefault());
+  }
   addEventListener('keyup', e => keys.delete(e.code));
-  function reset() { keys.clear(); looks.clear(); move = null; stick.hidden = true; canvas.style.cursor = 'grab'; }
+  function reset() { used(); keys.clear(); looks.clear(); move = null; stick.hidden = true; canvas.style.cursor = 'grab'; }
   addEventListener('blur', reset);
   canvas.addEventListener('contextmenu', e => e.preventDefault());
   canvas.addEventListener('wheel', e => { e.preventDefault(); if (input.active) input.zoom += Math.sign(e.deltaY) * 0.09; }, { passive: false });

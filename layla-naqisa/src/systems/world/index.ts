@@ -8,7 +8,7 @@ import { makeLab } from './lab';
 import { makeNight, type Blend } from './night';
 import { LAB, START, WALL_Z, WORLD } from '../../config/world';
 
-export interface Collider { x: number; z: number; r: number; top: number }
+export interface Collider { x: number; z: number; r: number; top: number; hull?: Float32Array }   // hull: نقاط الشكل الفعلي إن وُجدت
 export const colliders: Collider[] = [];
 interface Spot { x: number; y: number; z: number; rx?: number; ry?: number; rz?: number; sx?: number; sy?: number; sz?: number }
 const inLab = (p: { x: number; z: number }) => Math.hypot(p.x - LAB.x, p.z - LAB.z) < LAB.radius + 2;
@@ -43,13 +43,15 @@ const cyl = (a: number, b: number, h: number, n = 7) => new THREE.CylinderGeomet
 let seed = 1001;               // ثابت: العالم نفسه في كل مرة
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 
+const stand = (o: THREE.Object3D, t: Spot) => {
+  o.position.set(t.x, t.y, t.z); o.rotation.set(t.rx || 0, t.ry || 0, t.rz || 0); o.scale.set(t.sx ?? 1, t.sy ?? 1, t.sz ?? 1); o.updateMatrix();
+  return o.matrix;
+};
+const hullOf = (geo: THREE.BufferGeometry, t: Spot) => new Float32Array(geo.clone().applyMatrix4(stand(new THREE.Object3D(), t)).attributes.position.array);
 function instances(scene: THREE.Scene, geo: THREE.BufferGeometry, material: THREE.Material, all: Spot[]) {
   const list = all.filter(p => !inLab(p));
   const im = new THREE.InstancedMesh(geo, material, list.length), o = new THREE.Object3D();
-  list.forEach((t, i) => {
-    o.position.set(t.x, t.y, t.z); o.rotation.set(t.rx || 0, t.ry || 0, t.rz || 0); o.scale.set(t.sx ?? 1, t.sy ?? 1, t.sz ?? 1);
-    o.updateMatrix(); im.setMatrixAt(i, o.matrix);
-  });
+  list.forEach((t, i) => im.setMatrixAt(i, stand(o, t)));
   im.castShadow = im.receiveShadow = true;
   im.computeBoundingSphere();
   scene.add(im);
@@ -152,23 +154,23 @@ function pillar(scene: THREE.Scene, x: number, z: number) {
 }
 
 function scatter(scene: THREE.Scene) {
-  const rocks: Spot[] = [], slabs: Spot[] = [];
+  const rocks: Spot[] = [], slabs: Spot[] = [], stone = new THREE.IcosahedronGeometry(1, 0), slab = box(1, 1, 0.25);
   for (let n = 0; rocks.length < WORLD.rocks && n < 900; n++) {
     const x = -140 + rnd() * 280, z = -118 + rnd() * 300, s = rnd() < 0.18 ? 1.6 + rnd() * 1.9 : 0.25 + rnd() * 0.7;
     if (Math.hypot(x - START.x, z - START.z) < 12 || colliders.some(c => Math.hypot(x - c.x, z - c.z) < c.r + s + 3)) continue;
     const y = heightAt(x, z);
     rocks.push({ x, y: y + s * 0.15, z, sx: s, sy: s * (0.6 + rnd() * 0.5), sz: s * (0.8 + rnd() * 0.4), rx: rnd(), ry: rnd() * 6 });
-    if (s > 0.55) colliders.push({ x, z, r: s * 0.95, top: y + s });
+    if (s > 0.55) colliders.push({ x, z, r: s * 0.95, top: y + s, hull: hullOf(stone, rocks[rocks.length - 1]) });
   }
-  instances(scene, new THREE.IcosahedronGeometry(1, 0), ROCK, rocks);
+  instances(scene, stone, ROCK, rocks);
   for (let i = colliders.length; i--;) if (inLab(colliders[i])) colliders.splice(i, 1);
   // شواهد قبور الملوك على الدرب
   for (let i = 0; i < 9; i++) {
     const x = 30 + (i % 3) * 5 + rnd() * 2, z = -34 + ((i / 3) | 0) * 6 + rnd() * 2, y = heightAt(x, z), h = 1.7 + rnd() * 1.1;
     slabs.push({ x, y: y + h * 0.35, z, sy: h, ry: rnd() * 0.5 - 0.2, rx: rnd() * 0.3 - 0.15, rz: rnd() * 0.3 - 0.15 });
-    colliders.push({ x, z, r: 0.6, top: y + h * 0.8 });
+    colliders.push({ x, z, r: 0.6, top: y + h * 0.8, hull: hullOf(slab, slabs[slabs.length - 1]) });
   }
-  instances(scene, box(1, 1, 0.25), SLAB, slabs);
+  instances(scene, slab, SLAB, slabs);
 }
 
 // شجيرات يابسة وحصى: مئات النسخ برسمة واحدة، والريح تهزّها في كرت الشاشة

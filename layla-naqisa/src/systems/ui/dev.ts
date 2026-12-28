@@ -14,7 +14,8 @@ export interface DevHooks {
   home(): void;
 }
 const TUNE: [keyof typeof PLAYER, string, number, number, number][] = [
-  ['walk', 'سرعة المشي', 1, 5, 0.1], ['run', 'سرعة الركض', 3, 10, 0.1], ['accel', 'التسارع', 1, 20, 0.5], ['brake', 'التباطؤ', 1, 20, 0.5], ['turn', 'الالتفات', 2, 20, 0.5]];
+  ['walk', 'سرعة المشي', 1, 5, 0.1], ['run', 'سرعة الركض', 3, 10, 0.1], ['accel', 'التسارع', 1, 20, 0.5], ['brake', 'التباطؤ', 1, 20, 0.5], ['turn', 'الالتفات', 2, 20, 0.5],
+  ['crouch', 'سرعة الانحناء', 0.5, 3, 0.1], ['jump', 'ارتفاع القفزة', 0.3, 2, 0.05], ['gravity', 'الجاذبية', 6, 30, 0.5], ['airAccel', 'التحكم في الهواء', 0, 8, 0.25], ['dodgeSpeed', 'سرعة التفادي', 4, 14, 0.5]];
 
 const moment = (t: number) => {
   const left = Math.round((1 - t) * NIGHT.minutes * 60);
@@ -43,13 +44,13 @@ export function makeDev(h: DevHooks) {
   button('إغلاق', () => toggle(), box).id = 'dev-close';
   const dl = make('dl', {}, box);
   const syncs = [slider('dev-time', 'وقت الليلة', 0, 1, 0.005, h.time.get, h.time.set, moment)];
-  for (const [k, label, a, b, s] of TUNE) syncs.push(slider('dev-' + k, label, a, b, s, () => PLAYER[k], v => { PLAYER[k] = v; }, v => v.toFixed(1)));
+  for (const [k, label, a, b, s] of TUNE) syncs.push(slider('dev-' + k, label, a, b, s, () => PLAYER[k], v => { PLAYER[k] = v; }, v => v.toFixed(s < 0.1 ? 2 : 1)));
   button('أعد القيم الأصلية', () => { Object.assign(PLAYER, defaults); syncs.forEach(f => f()); }, row());
   make('h3', { textContent: 'أسقط مجسماً' }, box);
   const drops = row(); for (const k of Object.keys(PROPS) as PropKind[]) button(PROPS[k].label, () => h.drop(k), drops);
   button('امسحها', h.clear, drops);
   make('h3', { textContent: 'انتقل إلى' }, box);
-  const go = row(); button('الأرض التجريبية', h.lab, go); button('البداية', h.home, go);
+  const go = row(); button('ساحة الاختبار', h.lab, go); button('البداية', h.home, go);
   make('h3', { textContent: 'حد الرسم' }, box);
   const caps = row(); for (const n of [0, 30, 15]) {
     const b = button(n ? `${n} إطاراً` : 'بلا حد', () => { h.cap(n); for (const o of caps.children) o.setAttribute('aria-pressed', String(o === b)); }, caps);

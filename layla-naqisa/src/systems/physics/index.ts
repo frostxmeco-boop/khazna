@@ -1,11 +1,12 @@
-// محرك الفيزياء Rapier. حركة يونس لا تمر به بعد: تنتقل إليه في المرحلتين 2 و3.
+// محرك الفيزياء Rapier: الأرض والعوائق وجسم يونس والمجسمات التجريبية.
 import * as THREE from 'three';
 import type RAPIER_NS from '@dimforge/rapier3d-compat';
 import { PHYSICS, PROPS, type PropKind } from '../../config/physics';
 import { LAB, WALL_Z } from '../../config/world';
 import type { Collider } from '../world';
 import { heightAt, heights, SEG, SIZE } from '../world/terrain';
-import { RAMP } from '../world/lab';
+import { BLOCKS } from '../world/lab';
+import { makeCharacter } from './character';
 
 type Rapier = typeof RAPIER_NS;
 interface Dropped { kind: PropKind; body: RAPIER_NS.RigidBody; mesh: THREE.Mesh; p0: THREE.Vector3; p1: THREE.Vector3; q0: THREE.Quaternion; q1: THREE.Quaternion }
@@ -29,21 +30,25 @@ export async function makePhysics(scene: THREE.Scene, blockers: Collider[]) {
   const fixed = (d: RAPIER_NS.ColliderDesc) => world.createCollider(d.setFriction(PHYSICS.groundFriction));
   fixed(R.ColliderDesc.heightfield(SEG, SEG, h, { x: SIZE, y: 1, z: SIZE }));
   fixed(R.ColliderDesc.cuboid(190, 15, 4).setTranslation(0, 10, WALL_Z));
-  for (const c of blockers) {                    // الصخور والمعالم: أسطوانات تقريبية
+  for (const c of blockers) {                    // الصخور والشواهد بشكلها، والمعالم الكبيرة أسطوانات تقريبية
+    const hull = c.hull && R.ColliderDesc.convexHull(c.hull);
+    if (hull) { fixed(hull); continue; }
     const base = heightAt(c.x, c.z) - 1, half = Math.max(0.1, (c.top - base) / 2);
     fixed(R.ColliderDesc.cylinder(half, c.r).setTranslation(c.x, base + half, c.z));
   }
-  const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), RAMP.tilt);
-  const ramp = fixed(R.ColliderDesc.cuboid(RAMP.w / 2, RAMP.h / 2, RAMP.d / 2).setTranslation(RAMP.x, heightAt(LAB.x, LAB.z) + RAMP.lift, RAMP.z).setRotation(tilt));
-  ramp.setEnabled(false);
+  const level = heightAt(LAB.x, LAB.z), across = new THREE.Vector3(1, 0, 0);
+  const lab = BLOCKS.map(b => fixed(R.ColliderDesc.cuboid(b.w / 2, b.h / 2, b.d / 2).setTranslation(LAB.x + b.x, level + b.y, LAB.z + b.z)
+    .setRotation(new THREE.Quaternion().setFromAxisAngle(across, b.rx)).setEnabled(false)));
+  const character = makeCharacter(R, world);
+  world.step();                                  // تجهيز فهرس البحث قبل أول حركة
 
   const items: Dropped[] = [];
   const stats = { ms: 0, steps: 0 };
   const remove = (d: Dropped) => { world.removeRigidBody(d.body); scene.remove(d.mesh); };
 
   return {
-    items, stats,
-    setLab(on: boolean) { ramp.setEnabled(on); },
+    items, stats, character,
+    setLab(on: boolean) { for (const c of lab) c.setEnabled(on); },
     drop(kind: PropKind, at: THREE.Vector3, spin = 1) {
       if (items.length >= PHYSICS.maxDropped) remove(items.shift()!);
       const { geo, mat } = SHAPES[kind], conf = PROPS[kind];
