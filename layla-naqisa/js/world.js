@@ -2,6 +2,8 @@
 // وبرجان من نحاس كأنهما ناران، والفارس النحاسي، والجني الغائص في عمود الحجر.
 import * as THREE from 'three';
 import { heightAt, makeTerrain } from './terrain.js';
+import { makeClouds } from './clouds.js';
+import { makeParticles } from './particles.js';
 
 export const WALL_Z = -140;
 export const BOUNDS = { x: 128, near: 178, far: WALL_Z + 5.5 };
@@ -9,8 +11,20 @@ export const START = { x: 16, z: 142 };
 export const colliders = [];   // { x, z, r, top }
 
 const mat = (color, extra) => new THREE.MeshLambertMaterial({ color, flatShading: true, ...extra });
-const STONE = mat('#3d3849'), STONE2 = mat('#4c4555'), ROCK = mat('#7d5a50'), SLAB = mat('#8d7468');
-const BRASS = mat('#c47a3a', { emissive: '#5a2208' }), FIRE = mat('#e58a3c', { emissive: '#b04812' });
+// مواد واقعية (PBR): الحجر الأسود مصقول قليلاً، والنحاس يعكس السماء وعليه صدأ أخضر
+const pbr = (color, roughness, metalness = 0, extra) => new THREE.MeshStandardMaterial({ color, roughness, metalness, flatShading: true, ...extra });
+const STONE = pbr('#3d3849', 0.5), STONE2 = pbr('#4c4555', 0.62), ROCK = pbr('#8a6458', 0.9), SLAB = pbr('#947a6d', 0.85);
+const BRASS = pbr('#d8924a', 0.34, 0.92, { emissive: '#2a0f04' }), FIRE = pbr('#f0a050', 0.25, 0.9, { emissive: '#a8430f' });
+BRASS.onBeforeCompile = s => {
+  s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 wp;').replace('#include <begin_vertex>', '#include <begin_vertex>\nwp=(modelMatrix*vec4(position,1.)).xyz;');
+  s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
+    varying vec3 wp;float h3(vec3 p){p=fract(p*.1031);p+=dot(p,p.zyx+31.32);return fract((p.x+p.y)*p.z);}
+    float n3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z);}`)
+    .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+    float rust=smoothstep(.5,.74,n3(wp*vec3(1.7,.8,1.7))*.65+n3(wp*6.)*.35);
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.13,.27,.22),rust*.75);roughnessFactor=mix(roughnessFactor,.95,rust);`)
+    .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor*=1.-rust*.85;');
+};
 const JINN = mat('#25222d');
 
 function add(parent, geo, material, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
@@ -152,37 +166,77 @@ function scatter(scene) {
   instances(scene, box(1, 1, 0.25), SLAB, slabs);
 }
 
-function sky(scene) {
+// شجيرات يابسة وحصى: مئات النسخ برسمة واحدة، والريح تهزّها في كرت الشاشة
+function plants(scene) {
+  const pts = [], a = new THREE.Vector3(), b = new THREE.Vector3(), s = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  const twig = (from, to, w) => {
+    s.subVectors(to, from).cross(up).normalize().multiplyScalar(w); const t = new THREE.Vector3().subVectors(to, from).cross(s).normalize().multiplyScalar(w);
+    const c = [s, t.clone().addScaledVector(s, -0.5), t.clone().negate().addScaledVector(s, -0.5)].map(o => o.clone().add(from));
+    for (let i = 0; i < 3; i++) pts.push(...c[i].toArray(), ...c[(i + 1) % 3].toArray(), ...to.toArray());
+  };
+  for (let i = 0; i < 15; i++) {
+    const t = i * 2.4 + rnd(), r = 0.25 + rnd() * 0.5, h = 0.45 + rnd() * 0.55;
+    a.set(Math.cos(t) * 0.05, -0.05, Math.sin(t) * 0.05); b.set(Math.cos(t) * r, h, Math.sin(t) * r); twig(a, b, 0.022);
+    for (let k = 0; k < 3; k++) { const m = a.clone().lerp(b, 0.4 + k * 0.17), u = t + (k - 1) * 1.1; twig(m, m.clone().add(new THREE.Vector3(Math.cos(u) * 0.22, 0.12 + rnd() * 0.15, Math.sin(u) * 0.22)), 0.011); }
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)); g.computeVertexNormals();
+  const m = mat('#7a5a3e', { side: THREE.DoubleSide });
+  m.onBeforeCompile = sh => {
+    sh.uniforms.time = windTime;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float time;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+      { vec2 o=instanceMatrix[3].xz; transformed.xz+=position.y*position.y*(.07+.09*sin(time*2.3+o.x*.4+o.y*.3)+.03*sin(time*7.+o.x)); }`);
+  };
+  const bushes = [], pebbles = [];
+  for (let n = 0; bushes.length < 170 && n < 2000; n++) {
+    const cx = -135 + rnd() * 270, cz = -120 + rnd() * 290;
+    for (let i = 0; i < 1 + rnd() * 4; i++) {               // في جماعات صغيرة
+      const x = cx + (rnd() - 0.5) * 9, z = cz + (rnd() - 0.5) * 9, k = 0.6 + rnd() * 0.9;
+      if (Math.hypot(x - START.x, z - START.z) < 5 || colliders.some(c => Math.hypot(x - c.x, z - c.z) < c.r + 0.5)) continue;
+      bushes.push({ x, y: heightAt(x, z), z, sx: k, sy: k, sz: k, ry: rnd() * 6 });
+    }
+  }
+  for (let i = 0; i < 900; i++) { const x = -135 + rnd() * 270, z = -130 + rnd() * 300, k = 0.03 + rnd() ** 3 * 0.16; pebbles.push({ x, y: heightAt(x, z) + k * 0.2, z, sx: k * 1.3, sy: k * 0.7, sz: k, ry: rnd() * 6 }); }
+  instances(scene, g, m, bushes);
+  instances(scene, new THREE.IcosahedronGeometry(1, 0), ROCK, pebbles);
+}
+const windTime = { value: 0 }, SUN = new THREE.Vector3(-0.42, 0.03, -0.9).normalize();
+
+function sky(scene, renderer) {
   const dome = new THREE.Mesh(new THREE.SphereGeometry(600, 24, 16), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
     uniforms: { top: { value: new THREE.Color('#1d2036') }, mid: { value: new THREE.Color('#6b4a62') }, low: { value: new THREE.Color('#c9826a') }, sun: { value: new THREE.Color('#ffb36b') } },
     vertexShader: 'varying vec3 d;void main(){d=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
     fragmentShader: `uniform vec3 top,mid,low,sun;varying vec3 d;void main(){vec3 n=normalize(d);float h=max(n.y,0.);
-      vec3 c=mix(low,mid,smoothstep(.0,.26,h));c=mix(c,top,smoothstep(.16,.7,h));
+      vec3 c=mix(low,mid,smoothstep(.0,.26,h));c=mix(c,top,smoothstep(.16,.7,h));c=mix(c,vec3(.17,.07,.045),smoothstep(-.01,-.14,n.y));
       float a=max(dot(n,normalize(vec3(-.42,.03,-.9))),0.);c=mix(c,sun,pow(a,7.)*.75*(1.-smoothstep(.0,.42,h)));
       gl_FragColor=vec4(c,1.);
       #include <colorspace_fragment>
     }` }));
-  dome.renderOrder = -1; dome.frustumCulled = false;
+  dome.renderOrder = -3; dome.frustumCulled = false;
+  const gen = new THREE.PMREMGenerator(renderer), only = new THREE.Scene(); only.add(dome);
+  scene.environment = gen.fromScene(only, 0, 0.1, 1000).texture; scene.environmentIntensity = 0.75; gen.dispose();   // ما ينعكس على النحاس
   const pts = [];
   for (let i = 0; i < 420; i++) {
     const a = rnd() * 6.283, y = 0.28 + rnd() * 0.72, r = Math.sqrt(1 - y * y);
     pts.push(Math.cos(a) * r * 560, y * 560, Math.sin(a) * r * 560);
   }
   const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-  dome.add(new THREE.Points(sg, new THREE.PointsMaterial({ color: '#f3e3d6', size: 1.7, sizeAttenuation: false, fog: false, transparent: true, opacity: 0.75 })));
+  const stars = new THREE.Points(sg, new THREE.PointsMaterial({ color: '#f3e3d6', size: 1.7, sizeAttenuation: false, fog: false, transparent: true, opacity: 0.75, depthWrite: false }));
+  stars.renderOrder = -2; dome.add(stars);
   scene.add(dome);
-  return dome;
+  return { dome, drift: makeClouds(renderer, dome, SUN) };
 }
 
-export function makeWorld(scene) {
+export function makeWorld(scene, renderer) {
   scene.fog = new THREE.Fog('#b0716a', 60, 390);
   scene.add(makeTerrain());
   city(scene);
   horseman(scene, -14, 62);
   const watch = pillar(scene, -52, -8);
   scatter(scene);
-  const dome = sky(scene);
+  plants(scene);
+  const { dome, drift } = sky(scene, renderer), particles = makeParticles(scene, renderer);
 
   scene.add(new THREE.HemisphereLight('#a99ac4', '#a8694f', 1.9));
   const sun = new THREE.DirectionalLight('#ffb27a', 2.6), dir = new THREE.Vector3(-0.62, 0.42, -0.66);
@@ -191,25 +245,13 @@ export function makeWorld(scene) {
   sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.06;
   scene.add(sun, sun.target);
 
-  // غبار تسوقه الريح حول اللاعب
-  const D = 260, R = 34, dust = new Float32Array(D * 3);
-  for (let i = 0; i < D * 3; i++) dust[i] = rnd() * R * 2;
-  const dg = new THREE.BufferGeometry(); dg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(D * 3), 3));
-  const cloud = new THREE.Points(dg, new THREE.PointsMaterial({ color: '#f0c39a', size: 0.035, transparent: true, opacity: 0.55, depthWrite: false }));
-  cloud.frustumCulled = false; scene.add(cloud);
-  const wrap = v => ((v % (2 * R)) + 2 * R) % (2 * R) - R;
-
-  return function update(time, dt, p, camera) {
-    watch(p, dt);
+  function update(time, dt, p, camera) {
+    windTime.value = time;
+    watch(p, dt); drift(time); particles.update(time, p, camera);
     dome.position.copy(camera.position);
     sun.target.position.copy(p); sun.position.copy(p).addScaledVector(dir, 90);
-    const a = dg.attributes.position;
-    for (let i = 0; i < D; i++) {
-      const x = p.x + wrap(dust[i * 3] + time * 3.2 - p.x), z = p.z + wrap(dust[i * 3 + 2] + time * 1.1 - p.z);
-      a.setXYZ(i, x, heightAt(x, z) + 0.1 + (dust[i * 3 + 1] / R) ** 2 * 0.9 + 0.12 * Math.sin(time * 2 + i), z);
-    }
-    a.needsUpdate = true;
-  };
+  }
+  return { update, step: particles.step };
 }
 
 export const PLACES = [

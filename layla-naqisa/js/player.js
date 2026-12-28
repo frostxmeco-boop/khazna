@@ -1,11 +1,13 @@
 // يونس الورّاق: شكله ومشيته وآثار قدميه.
 import * as THREE from 'three';
 import { heightAt, normalAt } from './terrain.js';
+import { makeCloth } from './cloth.js';
 import { colliders, BOUNDS, START } from './world.js';
 
 const WALK = 2.7, RUN = 5.8, RADIUS = 0.4;
 const mat = c => new THREE.MeshLambertMaterial({ color: c, flatShading: true, side: THREE.DoubleSide });
-const ROBE = mat('#e2d3bd'), COAT = mat('#35506b'), SKIN = mat('#a8714e'), HAIR = mat('#241a18'), SASH = mat('#8c3a2e'), LEATHER = mat('#5b3a28'), PAPER = mat('#f1e2be');
+const ROBE = mat('#e2d3bd'), COAT = mat('#35506b'), SKIN = mat('#a8714e'), HAIR = mat('#241a18'), SASH = mat('#8c3a2e'), LEATHER = mat('#5b3a28'), PAPER = mat('#f1e2be'), CLOAK = mat('#a8793f');
+const THIGH = 0.44, SHIN = 0.41, SOLE = 0.045, HIP = 0.88;
 
 function part(parent, geo, m, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
   const o = new THREE.Mesh(geo, m);
@@ -20,8 +22,8 @@ function build() {
   const legs = [-1, 1].map(s => {
     const hip = joint(body, s * 0.11, 0.88, 0); part(hip, cyl(0.095, 0.08, 0.46), ROBE, 0, -0.22, 0);
     const knee = joint(hip, 0, -0.44, 0); part(knee, cyl(0.075, 0.055, 0.42), ROBE, 0, -0.2, 0);
-    part(knee, new THREE.BoxGeometry(0.11, 0.08, 0.27), LEATHER, 0, -0.41, 0.05);
-    return { hip, knee };
+    const ankle = joint(knee, 0, -SHIN, 0); part(ankle, new THREE.BoxGeometry(0.11, 0.08, 0.27), LEATHER, 0, -0.005, 0.05);
+    return { hip, knee, ankle, side: s, x: 0, z: 0 };
   });
   const skirt = part(body, cyl(0.2, 0.33, 0.62, 9), COAT, 0, 0.72, 0);
   const torso = joint(body, 0, 0.98, 0);
@@ -44,26 +46,26 @@ function build() {
     return { sh, el };
   });
   // حقيبة الورّاق ولفائفه
-  part(torso, new THREE.BoxGeometry(0.05, 0.74, 0.02), LEATHER, 0, 0.27, 0.19, 0, 0, 0.72);
-  part(torso, new THREE.BoxGeometry(0.05, 0.74, 0.02), LEATHER, 0, 0.27, -0.18, 0, 0, -0.72);
-  const bag = joint(torso, -0.27, -0.06, -0.05); part(bag, new THREE.BoxGeometry(0.12, 0.26, 0.32), LEATHER);
+  part(torso, new THREE.BoxGeometry(0.05, 0.56, 0.02), LEATHER, 0, 0.25, 0.185, 0, 0, 0.72);
+  part(torso, new THREE.BoxGeometry(0.05, 0.56, 0.02), LEATHER, 0, 0.25, -0.17, 0, 0, -0.72);
+  const bag = joint(torso, -0.3, -0.08, 0.1); part(bag, new THREE.BoxGeometry(0.12, 0.26, 0.32), LEATHER);
   part(bag, cyl(0.03, 0.03, 0.34, 6), PAPER, 0, 0.13, 0.05, 0.25); part(bag, cyl(0.028, 0.028, 0.3, 6), PAPER, 0.02, 0.13, -0.06, -0.2);
   return { root, body, legs, skirt, torso, head, tail, arms, bag };
 }
 
-export function makePlayer(scene) {
+export function makePlayer(scene, onStep) {
   const m = build(); scene.add(m.root);
   const pos = new THREE.Vector3(START.x, heightAt(START.x, START.z), START.z);
   const vel = new THREE.Vector3(), want = new THREE.Vector3(), n = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), q = new THREE.Quaternion(), q2 = new THREE.Quaternion();
   const state = { pos, vel, facing: Math.PI, speed: 0, edge: false, place };
-  let phase = 0, foot = 0, idle = 0;
+  const cloak = makeCloth(scene, CLOAK);
+  let phase = 0, foot = -1, idle = 0, sink = 0;
 
   const MAX = 160, prints = new THREE.InstancedMesh(new THREE.CircleGeometry(0.13, 7).rotateX(-Math.PI / 2).scale(0.62, 1, 1.25),
     new THREE.MeshBasicMaterial({ color: '#3d2028', transparent: true, opacity: 0.34, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }), MAX);
   prints.count = 0; prints.frustumCulled = false; scene.add(prints);
   let made = 0; const o = new THREE.Object3D();
-  function print(side) {
-    const c = Math.cos(state.facing), s = Math.sin(state.facing), x = pos.x + c * side * 0.12, z = pos.z - s * side * 0.12;
+  function print({ x, z }) {
     o.position.set(x, heightAt(x, z) + 0.025, z);
     o.quaternion.setFromUnitVectors(up, normalAt(x, z, n)).multiply(q2.setFromAxisAngle(up, state.facing));
     o.updateMatrix(); prints.setMatrixAt(made++ % MAX, o.matrix);
@@ -103,26 +105,41 @@ export function makePlayer(scene) {
 
   function animate(dt) {
     const v = state.speed, w = Math.min(1, v / 1.6), r = Math.max(0, Math.min(1, (v - WALK) / (RUN - WALK)));
-    phase += dt * v * (2.35 - r * 0.72); idle += dt;
-    const f = Math.floor(phase / Math.PI);
-    if (f !== foot) { foot = f; if (v > 0.4) print(f & 1 ? 1 : -1); }
+    const rate = 2.75 - r * 0.95; phase += dt * v * rate; idle += dt;
     const s = Math.sin(phase), c = Math.cos(phase), swing = w * (0.48 + r * 0.42);
+    // حركة عكسية (IK): نحدد موضع كل قدم على الأرض أولاً، ثم نحسب ثني الورك والركبة
+    const cf = Math.cos(state.facing), sf = Math.sin(state.facing), reach = w * Math.min(1 / rate, 0.35 + r * 0.15);
+    let low = 0;
     m.legs.forEach((l, i) => {
-      const a = i ? s : -s, lift = i ? c : -c;
-      l.hip.rotation.x = -a * swing - r * 0.12;
-      l.knee.rotation.x = w * (0.12 + Math.max(0, lift) * (0.75 + r * 0.75));
+      const a = i ? s : -s, lift = Math.max(0, i ? c : -c);
+      l.fz = a * reach - r * 0.06 + (1 - w) * l.side * 0.05; l.raise = lift * w * (0.09 + r * 0.24); l.tip = lift * w * (0.35 + r * 0.5);
+      l.x = pos.x + cf * l.side * 0.11 + sf * l.fz; l.z = pos.z - sf * l.side * 0.11 + cf * l.fz;
+      l.floor = heightAt(l.x, l.z) - pos.y; low = Math.min(low, l.floor);
     });
+    const f = Math.floor(phase / Math.PI - 0.5);
+    if (f !== foot) { foot = f; if (v > 0.4) { const l = m.legs[f & 1 ? 0 : 1]; print(l); onStep(l.x, l.floor + pos.y, l.z, r); } }
+    sink += (Math.max(-0.3, low) - sink) * (1 - Math.exp(-dt * 14));
+    const drop = sink - w * (0.055 + r * 0.05) + Math.abs(c) * w * (0.02 + r * 0.06);
+    normalAt(pos.x, pos.z, n);
+    const incline = Math.atan2(n.x * sf + n.z * cf, n.y);
+    for (const l of m.legs) {
+      const y = l.floor + l.raise + SOLE - HIP - drop, d = Math.min(THIGH + SHIN - 0.004, Math.max(0.3, Math.hypot(y, l.fz)));
+      l.hip.rotation.x = -Math.atan2(l.fz, -y) - Math.acos((THIGH ** 2 + d * d - SHIN ** 2) / (2 * THIGH * d));
+      l.knee.rotation.x = Math.PI - Math.acos((THIGH ** 2 + SHIN ** 2 - d * d) / (2 * THIGH * SHIN));
+      l.ankle.rotation.x = -l.hip.rotation.x - l.knee.rotation.x + incline + l.tip;
+    }
     m.arms.forEach((a, i) => {
       a.sh.rotation.x = (i ? s : -s) * swing * 0.8; a.sh.rotation.z = (i ? 1 : -1) * (0.1 + 0.02 * Math.sin(idle * 1.6));
       a.el.rotation.x = -0.18 - r * 1.05 - w * 0.12;
     });
-    m.body.position.y = -w * (0.025 + r * 0.03) + Math.abs(c) * w * (0.035 + r * 0.045);
-    m.body.rotation.x = w * 0.04 + r * 0.17; m.torso.rotation.y = s * swing * 0.18; m.head.rotation.y = -m.torso.rotation.y;
+    m.body.position.y = drop;
+    const lean = w * 0.05 + r * 0.2 - incline * 0.25; m.torso.rotation.x = lean; m.torso.rotation.y = s * swing * 0.18; m.head.rotation.y = -m.torso.rotation.y;
     m.torso.scale.y = 1 + 0.012 * Math.sin(idle * 1.8);
-    m.skirt.scale.z = 1 + w * (0.14 + r * 0.22) * Math.abs(s); m.skirt.rotation.x = r * 0.12;
+    m.skirt.scale.z = 1 + w * (0.14 + r * 0.22) * Math.abs(s); m.skirt.rotation.x = r * 0.1;
     m.tail.rotation.x = 0.12 + w * 0.25 + r * 0.65 + 0.09 * Math.sin(idle * (2.5 + r * 7));
     m.bag.rotation.x = s * w * 0.12;
     m.root.position.copy(pos); m.root.quaternion.copy(q.setFromAxisAngle(up, state.facing));
+    m.root.updateMatrixWorld(true); cloak(dt, m.torso.matrixWorld, pos, state.facing, lean);
   }
   state.update(0.001, want.set(0, 0, 0), false);
   return state;

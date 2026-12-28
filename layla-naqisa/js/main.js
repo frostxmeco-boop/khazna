@@ -11,7 +11,7 @@ const still = matchMedia('(prefers-reduced-motion:reduce)').matches;
 function boot(saved) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.shadowMap.enabled = true;
-  const scene = new THREE.Scene(), updateWorld = makeWorld(scene), player = makePlayer(scene), rig = makeCamera(player), input = makeInput(canvas, $('stick'));
+  const scene = new THREE.Scene(), world = makeWorld(scene, renderer), player = makePlayer(scene, world.step), rig = makeCamera(player), input = makeInput(canvas, $('stick'));
 
   // تخفيض الدقة تلقائياً إن ثقل الرسم على الجهاز
   let ratio = Math.min(devicePixelRatio || 1, 1.75);
@@ -60,7 +60,7 @@ function boot(saved) {
       player.update(dt, dir.set(0, 0, 0), false);
     }
     rig.update(dt, input);
-    updateWorld(time, dt, player.pos, rig.camera);
+    world.update(time, dt, player.pos, rig.camera);
     renderer.render(scene, rig.camera);
   });
   self.layla = { player, rig, renderer };   // للاختبار من وحدة التحكم
